@@ -1,4 +1,4 @@
-import { Check, Clipboard, Download, Maximize2, Minimize2, WrapText } from "lucide-react";
+import { Check, Clipboard, Code2, Download, Eye, Maximize2, Minimize2, WrapText } from "lucide-react";
 import { Children, isValidElement, type ComponentPropsWithoutRef, type ReactNode, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
@@ -7,6 +7,7 @@ import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { ReadOnlyCodeViewer } from "./code-viewer";
+import { MermaidDiagram } from "./mermaid-diagram";
 import {
   codeLanguageFromClassName,
   codePayload,
@@ -53,6 +54,8 @@ function CodeBlockFrame({
   copied,
   fullscreen = false,
   enhancedViewer = false,
+  diagramPreview = false,
+  onToggleDiagramPreview,
   onToggleWrapped,
   onCopy,
   onDownload,
@@ -64,6 +67,8 @@ function CodeBlockFrame({
   copied: boolean;
   fullscreen?: boolean;
   enhancedViewer?: boolean;
+  diagramPreview?: boolean;
+  onToggleDiagramPreview?: () => void;
   onToggleWrapped: () => void;
   onCopy: () => void;
   onDownload: () => void;
@@ -75,6 +80,15 @@ function CodeBlockFrame({
       <div className="chat-code-header" data-codeblock-ui="true">
         <span className="chat-code-language" title={displayLanguage}>{displayLanguage}</span>
         <div className="chat-code-toolbar-actions" aria-label="Code block actions">
+          {displayLanguage === "mermaid" && onToggleDiagramPreview && (
+            <button className="chat-code-action" type="button"
+              onClick={onToggleDiagramPreview}
+              title={diagramPreview ? "Show Mermaid source" : "Preview Mermaid diagram"}
+              aria-label={diagramPreview ? "Show Mermaid source" : "Preview Mermaid diagram"}
+              aria-pressed={diagramPreview}>
+              {diagramPreview ? <Code2 size={14} /> : <Eye size={14} />}
+            </button>
+          )}
           <button className="chat-code-action" type="button" onClick={onToggleFullscreen} title={fullscreen ? "Close fullscreen" : "Open fullscreen"} aria-label={fullscreen ? "Close fullscreen" : "Open fullscreen"}>
             {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </button>
@@ -90,13 +104,13 @@ function CodeBlockFrame({
         </div>
       </div>
       <div className="chat-code-scroll">
-        <ReadOnlyCodeViewer
+        {displayLanguage === "mermaid" && diagramPreview ? <MermaidDiagram source={code} /> : <ReadOnlyCodeViewer
           code={code}
           language={language}
           wrapped={wrapped}
           lineNumbers={enhancedViewer}
           ariaLabel={enhancedViewer ? `Expanded ${displayLanguage} code block` : "Code block"}
-        />
+        />}
       </div>
     </div>
   );
@@ -108,8 +122,18 @@ export function MarkdownCodeBlock({ children }: { children: ReactNode }) {
   const language = languageFromNode(children);
   const [wrapped, setWrapped] = useState(true);
   const [fullscreenWrapped, setFullscreenWrapped] = useState(true);
+  const isMermaid = normalizeCodeLanguage(language) === "mermaid";
+  const [diagramPreview, setDiagramPreview] = useState(isMermaid);
+  const [fullscreenDiagramPreview, setFullscreenDiagramPreview] = useState(isMermaid);
   const [copied, setCopied] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+
+  useEffect(() => {
+    // ReactMarkdown can recognize the fence's language after this viewer has
+    // already mounted during streaming. Initialize preview at that boundary.
+    setDiagramPreview(isMermaid);
+    setFullscreenDiagramPreview(isMermaid);
+  }, [isMermaid]);
 
   useEffect(() => {
     if (!fullscreen) return;
@@ -137,11 +161,14 @@ export function MarkdownCodeBlock({ children }: { children: ReactNode }) {
       language={language}
       wrapped={wrapped}
       copied={copied}
+      diagramPreview={diagramPreview}
+      onToggleDiagramPreview={isMermaid ? () => setDiagramPreview((value) => !value) : undefined}
       onToggleWrapped={() => setWrapped((value) => !value)}
       onCopy={() => void copy()}
       onDownload={() => downloadText(code, filenameForLanguage(language))}
       onToggleFullscreen={() => {
         setFullscreenWrapped(wrapped);
+        setFullscreenDiagramPreview(diagramPreview);
         setFullscreen(true);
       }}
     />
@@ -149,7 +176,7 @@ export function MarkdownCodeBlock({ children }: { children: ReactNode }) {
 
   const fullscreenFrame = useMemo(() => fullscreen ? (
     <div className="code-fullscreen-backdrop" role="dialog" aria-modal="true" aria-label="Code block fullscreen" onMouseDown={(event) => { if (event.target === event.currentTarget) setFullscreen(false); }}>
-      <div className="code-fullscreen-surface">
+      <div className={`code-fullscreen-surface${isMermaid && fullscreenDiagramPreview ? " code-fullscreen-surface-mermaid" : ""}`}>
         <CodeBlockFrame
           code={code}
           language={language}
@@ -157,6 +184,8 @@ export function MarkdownCodeBlock({ children }: { children: ReactNode }) {
           copied={copied}
           fullscreen
           enhancedViewer
+          diagramPreview={fullscreenDiagramPreview}
+          onToggleDiagramPreview={isMermaid ? () => setFullscreenDiagramPreview((value) => !value) : undefined}
           onToggleWrapped={() => setFullscreenWrapped((value) => !value)}
           onCopy={() => void copy()}
           onDownload={() => downloadText(code, filenameForLanguage(language))}
@@ -164,7 +193,7 @@ export function MarkdownCodeBlock({ children }: { children: ReactNode }) {
         />
       </div>
     </div>
-  ) : null, [code, copied, fullscreen, fullscreenWrapped, language]);
+  ) : null, [code, copied, fullscreen, fullscreenWrapped, fullscreenDiagramPreview, isMermaid, language]);
 
   return (
     <>

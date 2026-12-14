@@ -14,6 +14,17 @@ describe("v0.36.26 input/header/font polish", () => {
     expect(styles).toContain('--app-font-mono: "JetBrains Mono", "Cascadia Code"');
   });
 
+  it("bundles IBM Plex Sans and applies per-mode letter spacing without changing editor metrics", () => {
+    expect(packageJson.dependencies["@fontsource/ibm-plex-sans"]).toBeTruthy();
+    expect(styles).toContain('@import "@fontsource/ibm-plex-sans/400.css";');
+    expect(styles).toContain('@import "@fontsource/ibm-plex-sans/700-italic.css";');
+    expect(styles).toContain('--app-font-sans: "IBM Plex Sans", "Segoe UI"');
+    expect(styles).toContain('letter-spacing: var(--app-letter-spacing);');
+    expect(styles).toContain('.cm-editor, .katex { letter-spacing: normal; }');
+    expect(appSource).toContain('letterSpacing={appLetterSpacing[appFontFamily]}');
+    expect(appSource).toContain('[appFontFamily]: normalizeLetterSpacing(value)');
+  });
+
   it("uses the locally provisioned Miracode face for app and code typography", () => {
     expect(packageJson.scripts.prebuild).toContain("prepare-miracode.mjs");
     expect(packageJson.scripts.predev).toContain("prepare-miracode.mjs");

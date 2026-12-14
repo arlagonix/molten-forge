@@ -21,3 +21,10 @@ export function hoverMarqueeMetrics(contentWidth: number, viewportWidth: number)
   const durationSeconds = Math.min(14, Math.max(6, 6 + distancePx / 32));
   return { distancePx, durationSeconds };
 }
+
+/** Distance-based one-way reveal for project names. No 1.8s upper cap: long
+ * titles were shooting across the sidebar at hundreds of pixels/second. */
+export function revealMarqueeDuration(distancePx: number): number {
+  if (!Number.isFinite(distancePx) || distancePx <= 0) return 0;
+  return Math.max(1.8, distancePx / 55 + 0.6);
+}

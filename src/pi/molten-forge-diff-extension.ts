@@ -337,7 +337,147 @@ function mutationPathKey(filePath: string) {
   return process.platform === "win32" ? filePath.toLowerCase() : filePath;
 }
 
+export const ASSISTANT_FORK_COMMAND = "mf-fork-at";
+
+/** A custom message can arrive between tool-call and tool-result entries.
+ * Reject a fork that would leave an unresolved call in the copied history. */
+export function hasUnfinishedToolsAt(branch: readonly any[], entryId: string): boolean {
+  const pending = new Set<string>();
+  for (const entry of branch) {
+    if (entry.type === "message") {
+      const message = entry.message;
+      if (message?.role === "assistant") {
+        for (const part of Array.isArray(message.content) ? message.content : []) {
+          if (part?.type === "toolCall") {
+            if (typeof part.id !== "string" || !part.id) return true;
+            pending.add(part.id);
+          }
+        }
+      } else if (message?.role === "toolResult") pending.delete(message.toolCallId);
+    }
+    if (entry.id === entryId) return pending.size > 0;
+  }
+  return true;
+}
+
+/** RPC fork only accepts user entries. The native extension command can
+ * preserve an assistant or visible custom message at the fork point. */
+export async function forkAtAssistantEntry(args: string, ctx: any): Promise<void> {
+  const entryId = String(args ?? "").trim();
+  if (!/^[a-zA-Z0-9_-]+$/.test(entryId)) {
+    ctx.ui.notify("Invalid message ID.", "error");
+    return;
+  }
+  if (typeof ctx.isIdle === "function" && !ctx.isIdle()) {
+    ctx.ui.notify("Forking is unavailable while Pi is busy.", "error");
+    return;
+  }
+  const branch = ctx.sessionManager.getBranch();
+  const selected = branch.find((entry: any) => entry.id === entryId);
+  const assistant = selected?.type === "message" && selected.message?.role === "assistant";
+  const extension = selected?.type === "custom_message" && selected.display === true;
+  if (!assistant && !extension) {
+    ctx.ui.notify("This message is no longer a forkable entry on the active Pi branch.", "error");
+    return;
+  }
+  if ((assistant && ["toolUse", "error", "aborted"].includes(selected.message.stopReason))
+      || (extension && hasUnfinishedToolsAt(branch, entryId))) {
+    ctx.ui.notify("Forking is unavailable from an unfinished or failed response or an incomplete tool call.", "error");
+    return;
+  }
+  if (typeof ctx.fork !== "function") {
+    ctx.ui.notify("This Pi version does not support forking at this entry.", "error");
+    return;
+  }
+  await ctx.fork(entryId, { position: "at" });
+}
+
+export const TREE_NAVIGATION_COMMAND = "mf-tree-at";
+
+/** Pi owns the branch mutation. No direct edits to session files. */
+export async function navigateSessionTree(args: string, ctx: any): Promise<void> {
+  const entryId = String(args ?? "").trim();
+  if (!/^[a-zA-Z0-9_-]+$/.test(entryId) || !ctx.sessionManager.getEntries().some((entry: any) => entry.id === entryId)) {
+    throw new Error("Invalid Pi tree entry.");
+  }
+  if (typeof ctx.navigateTree !== "function") throw new Error("This Pi version does not support tree navigation.");
+  const result = await ctx.navigateTree(entryId, { summarize: false });
+  if (result?.cancelled) throw new Error("Pi tree navigation was cancelled.");
+}
+
+// Pi's native version banner is interactive-only. Use its official release
+// feed instead of private SDK imports, without installing or updating anything.
+export async function fetchPiStartupRelease(fetcher: typeof fetch = fetch, env: Record<string, string | undefined> = process.env): Promise<{ version: string; note?: string } | undefined> {
+  if (env.PI_OFFLINE || env.PI_SKIP_VERSION_CHECK) return undefined;
+  try {
+    const response = await fetcher("https://pi.dev/api/latest-version", {
+      headers: { accept: "application/json" }, signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) return undefined;
+    const data = await response.json();
+    if (typeof data?.version !== "string" || !data.version.trim()) return undefined;
+    return { version: data.version.trim(), ...(typeof data.note === "string" && data.note.trim() ? { note: data.note.trim() } : {}) };
+  } catch { return undefined; }
+}
+
 export default function moltenForgeDiffExtension(pi: any) {
+  let releaseRequest: ReturnType<typeof fetchPiStartupRelease> | undefined;
+  const publishRelease = (ctx: any) => {
+    if (typeof ctx?.ui?.setStatus !== "function") return;
+    releaseRequest ??= fetchPiStartupRelease();
+    void releaseRequest.then(release => {
+      if (release) ctx.ui.setStatus("molten-forge.pi-release", JSON.stringify(release));
+    }).catch(() => {});
+  };
+  // Presentation-only lifecycle metadata in Pi's native session tree. This
+  // is independent of the optional tool-description extension and never
+  // enters the model context. No tool or process lifecycle is changed.
+  if (typeof pi.appendEntry === "function") {
+    let run: string | null = null;
+    let sequence = 0;
+    const markRun = (phase: "start" | "settled", id: string) => {
+      try { pi.appendEntry("molten-forge.agent-run.v1", { phase, id, timestamp: Date.now() }); }
+      catch (error) { console.warn(`[Molten Forge] Could not persist run boundary: ${String(error)}`); }
+    };
+    const resetRun = () => { run = null; };
+    pi.on("session_start", (_event: any, ctx: any) => { resetRun(); publishRelease(ctx); });
+    pi.on("session_shutdown", resetRun);
+    pi.on("agent_start", () => {
+      if (run !== null) return; // retries/continuations belong to the same run
+      run = `${Date.now()}-${++sequence}-${Math.random().toString(36).slice(2)}`;
+      markRun("start", run);
+    });
+    pi.on("agent_settled", () => {
+      if (run !== null) { const id = run; run = null; markRun("settled", id); }
+    });
+  }
+
+  // On-demand, read-only introspection via the existing RPC extension bridge.
+  pi.registerCommand?.("mf-system-prompt", {
+    description: "Inspect the current system prompt (Molten Forge)",
+    handler: async (args: string, ctx: any) => {
+      const requestId = args.trim();
+      if (!/^[a-z0-9-]{1,80}$/i.test(requestId)) return;
+      let reply;
+      try {
+        if (typeof ctx.getSystemPrompt !== "function") throw new Error("This Pi version does not expose its system prompt.");
+        const prompt = ctx.getSystemPrompt();
+        if (typeof prompt !== "string") throw new Error("Pi did not return a system prompt string.");
+        reply = { prompt };
+      } catch (error) {
+        reply = { error: error instanceof Error ? error.message : String(error) };
+      }
+      ctx.ui.setStatus(`mf-system-prompt:${requestId}`, JSON.stringify(reply));
+    },
+  });
+  pi.registerCommand?.(TREE_NAVIGATION_COMMAND, {
+    description: "Navigate to an existing Pi session tree entry (Molten Forge)",
+    handler: navigateSessionTree,
+  });
+  pi.registerCommand?.(ASSISTANT_FORK_COMMAND, {
+    description: "Fork after a completed assistant or visible extension message (Molten Forge)",
+    handler: forkAtAssistantEntry,
+  });
   const pendingMutations = new Map<string, any>();
   const activeMutationsByPath = new Map<string, Set<string>>();
 

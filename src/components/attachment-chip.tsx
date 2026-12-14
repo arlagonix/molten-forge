@@ -48,3 +48,30 @@ export const AttachmentChip = memo(function AttachmentChip({
     </>
   );
 });
+
+/** Native Pi image block: no file creation or external URL request. */
+export const InlineMessageImage = memo(function InlineMessageImage({ data, mimeType, index }: { data: string; mimeType: string; index: number }) {
+  const [expanded, setExpanded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const src = `data:${mimeType};base64,${data}`;
+  const label = `Extension image ${index + 1}`;
+  useEffect(() => {
+    if (!expanded) return;
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setExpanded(false); };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [expanded]);
+  return <>
+    <div className="attachment-chip attachment-image-chip extension-inline-image">
+      <button type="button" className="attachment-image-open" aria-label={`Open ${label}`} title={failed ? "Image unavailable" : label} disabled={failed} onClick={() => setExpanded(true)}>
+        {failed ? <ImageIcon size={20} /> : <img src={src} alt={label} loading="lazy" onError={() => { setFailed(true); setExpanded(false); }} />}
+      </button>
+    </div>
+    {expanded && !failed && createPortal(
+      <div role="dialog" aria-modal="true" aria-label={label} className="attachment-lightbox" onClick={() => setExpanded(false)}>
+        <button type="button" className="attachment-lightbox-close" aria-label="Close image" onClick={() => setExpanded(false)}><X size={20} /></button>
+        <img src={src} alt={label} onClick={event => event.stopPropagation()} />
+      </div>, document.body,
+    )}
+  </>;
+});

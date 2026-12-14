@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSessionDate } from "./session-display";
+import { changedSessionName, formatSessionDate } from "./session-display";
 
 describe("session sidebar date formatting", () => {
   it("uses an explicit English locale for non-today dates", () => {
@@ -16,4 +16,12 @@ describe("session sidebar date formatting", () => {
     expect(formatSessionDate(undefined)).toBe("");
     expect(formatSessionDate("not-a-date")).toBe("");
   });
+});
+
+it("uses the same inline rename commit rules in header and sidebar", () => {
+  expect(changedSessionName("  New title  ", "Old title", false, false)).toBe("New title");
+  expect(changedSessionName(" ", "Old title", false, false)).toBeNull();
+  expect(changedSessionName("Old title", "Old title", false, false)).toBeNull();
+  expect(changedSessionName("New title", "Old title", true, false)).toBeNull();
+  expect(changedSessionName("New title", "Old title", false, true)).toBeNull();
 });

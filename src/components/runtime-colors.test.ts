@@ -10,7 +10,7 @@ describe("runtime visual emphasis", () => {
     expect(styles).toMatch(/\.tool\.interrupted \.activity-title,[\s\S]*?\.tool-state\.interrupted\s*\{\s*color:\s*var\(--pi-thinking-text\);/);
     expect(styles).toMatch(/\.tool\.running \.activity-title/);
     expect(styles).toMatch(/\.tool\.error \.activity-title/);
-    expect(styles).toMatch(/\.tool-state\.error,[\s\S]*?color:\s*var\(--pi-error\);/);
+    expect(styles).toMatch(/\.tool-state\.error\s*(?:,\s*[^{}]+)?\{[^}]*color:\s*var\(--pi-error\);/);
   });
 
   it("uses the same muted semantic tone for normal tool chrome and collapsed descriptions", () => {

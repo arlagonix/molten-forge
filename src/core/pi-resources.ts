@@ -24,6 +24,7 @@ export function mergePiCommands(resources: readonly ResourceRecord[], commands: 
     const match = merged.find((resource) => identity(resource.path) === identity(path));
     if (match) {
       match.runtimeCommand = `/${command.name}`;
+      if (kind === "skill" && !match.description.trim() && command.description) match.description = command.description;
     } else {
       merged.push({
         name: kind === "skill" ? command.name.replace(/^skill:/, "") : command.name,

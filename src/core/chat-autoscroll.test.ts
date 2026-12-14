@@ -6,15 +6,20 @@ import {
   STICKY_SCROLL_LERP,
   TOUCH_SCROLL_INPUT_MS,
   chatDistanceFromBottom,
+  chatHasScrollableContent,
+  targetAfterComposerResize,
   historyLandingPosition,
+  liveTranscriptForegroundAction,
   keyboardActivatesReaderLayoutInteraction,
   keyboardMarksManualScroll,
   keyboardStopsAutoFollow,
   nextStickyScrollTop,
+  nestedScrollerCanConsumeWheel,
   pointerMarksManualScroll,
   readerScrollTopForAnchor,
   shouldResumeAutoFollow,
   shouldResumeAutoFollowFromManualScroll,
+  shouldKeepLiveFollowOnActivityInteraction,
   shouldShowScrollToBottomButton,
   stickyScrollReachedTarget,
   stickyScrollTarget,
@@ -42,6 +47,33 @@ describe("old Molten Forge lerp auto-follow geometry", () => {
   it("detects when the lerp has settled at the target", () => {
     expect(stickyScrollReachedTarget(499.6, 500)).toBe(true);
     expect(stickyScrollReachedTarget(490, 500)).toBe(false);
+  });
+});
+
+describe("nested activity wheel ownership", () => {
+  it("does not pause live chat while a Thinking/tool/code viewport handles the wheel", () => {
+    expect(nestedScrollerCanConsumeWheel(80, 500, 200, -60)).toBe(true);
+    expect(nestedScrollerCanConsumeWheel(80, 500, 200, 60)).toBe(true);
+  });
+
+  it("releases wheel input to the transcript when the nested viewport hits an edge", () => {
+    expect(nestedScrollerCanConsumeWheel(0, 500, 200, -60)).toBe(false);
+    expect(nestedScrollerCanConsumeWheel(300, 500, 200, 60)).toBe(false);
+    expect(nestedScrollerCanConsumeWheel(0, 200, 200, -60)).toBe(false);
+    expect(nestedScrollerCanConsumeWheel(0, 200, 200, 60)).toBe(false);
+    expect(nestedScrollerCanConsumeWheel(80, 500, 200, 0)).toBe(false);
+  });
+});
+
+describe("live activity interactions", () => {
+  it("keeps new Pi events visible when clicking a disclosure during live bottom-follow", () => {
+    expect(shouldKeepLiveFollowOnActivityInteraction(true, true)).toBe(true);
+  });
+
+  it("still freezes the reader's view when the reader owns the viewport", () => {
+    expect(shouldKeepLiveFollowOnActivityInteraction(true, false)).toBe(false);
+    expect(shouldKeepLiveFollowOnActivityInteraction(false, true)).toBe(false);
+    expect(shouldKeepLiveFollowOnActivityInteraction(false, false)).toBe(false);
   });
 });
 
@@ -104,6 +136,49 @@ describe("scroll-to-bottom affordance", () => {
     expect(shouldShowScrollToBottomButton(30)).toBe(false);
     expect(shouldShowScrollToBottomButton(119)).toBe(false);
     expect(shouldShowScrollToBottomButton(120)).toBe(true);
+  });
+});
+
+describe("short-chat manual input during streaming", () => {
+  it("treats a tiny first prompt and the blank space below it as already at bottom", () => {
+    expect(chatDistanceFromBottom({ scrollTop: 0, scrollHeight: 180, clientHeight: 740 })).toBe(0);
+    expect(chatHasScrollableContent({ scrollHeight: 180, clientHeight: 740 })).toBe(false);
+    expect(chatHasScrollableContent({ scrollHeight: 740.5, clientHeight: 740 })).toBe(false);
+    expect(chatHasScrollableContent({ scrollHeight: 900, clientHeight: 740 })).toBe(true);
+  });
+
+  it("preserves the same reader semantics once tools make the chat scrollable", () => {
+    expect(chatDistanceFromBottom({ scrollTop: 0, scrollHeight: 900, clientHeight: 740 })).toBe(160);
+    expect(chatHasScrollableContent({ scrollHeight: 900, clientHeight: 740 })).toBe(true);
+  });
+});
+
+describe("foreground return during an active Pi tool run", () => {
+  const active = { isStreaming: true, isFollowing: false, hasFrozenSnapshot: true, isScrollable: true };
+
+  it("unfreezes the snapshot when the reader returns at the live bottom", () => {
+    expect(liveTranscriptForegroundAction({ ...active, distanceFromBottom: 0 })).toBe("resume");
+    expect(liveTranscriptForegroundAction({ ...active, distanceFromBottom: 2 })).toBe("resume");
+  });
+
+  it("never overrides a reader deliberately inspecting earlier messages", () => {
+    expect(liveTranscriptForegroundAction({ ...active, distanceFromBottom: 3 })).toBe("none");
+    expect(liveTranscriptForegroundAction({ ...active, distanceFromBottom: 450 })).toBe("none");
+  });
+
+  it("does not remeasure or force scroll on an ordinary window focus while already following", () => {
+    expect(liveTranscriptForegroundAction({ isStreaming: true, isFollowing: true, hasFrozenSnapshot: false, distanceFromBottom: 0, isScrollable: true })).toBe("none");
+    expect(liveTranscriptForegroundAction({ isStreaming: true, isFollowing: true, hasFrozenSnapshot: false, distanceFromBottom: 800, isScrollable: true })).toBe("none");
+  });
+
+  it("never changes settled or manual-reader state", () => {
+    expect(liveTranscriptForegroundAction({ ...active, isStreaming: false, distanceFromBottom: 0 })).toBe("none");
+    expect(liveTranscriptForegroundAction({ isStreaming: true, isFollowing: false, hasFrozenSnapshot: false, distanceFromBottom: 0, isScrollable: true })).toBe("none");
+  });
+
+  it("recovers follow after returning to a short chat that never had a scrollbar", () => {
+    expect(liveTranscriptForegroundAction({ isStreaming: true, isFollowing: false, hasFrozenSnapshot: false, distanceFromBottom: 0, isScrollable: false })).toBe("resume");
+    expect(liveTranscriptForegroundAction({ isStreaming: false, isFollowing: false, hasFrozenSnapshot: false, distanceFromBottom: 0, isScrollable: false })).toBe("none");
   });
 });
 
@@ -171,5 +246,47 @@ describe("history landing", () => {
 describe("bottom distance", () => {
   it("clamps negative distance to zero", () => {
     expect(chatDistanceFromBottom({ scrollHeight: 400, scrollTop: 10, clientHeight: 500 })).toBe(0);
+  });
+});
+
+
+describe("composer typing viewport ownership", () => {
+  function viewport(scrollTop = 900, clientHeight = 600, scrollHeight = 1500) {
+    const state = { scrollTop, clientHeight, scrollHeight };
+    return { state, read: () => ({ ...state }) };
+  }
+
+  it("keeps a manually reached bottom pinned when a multiline draft shrinks the transcript", () => {
+    const { state, read } = viewport();
+    const target = targetAfterComposerResize(read, () => { state.clientHeight = 465; });
+    expect(target).toBe(1035);
+  });
+
+  it("preserves reader-owned scrollTop when writing while reading above the bottom", () => {
+    const { state, read } = viewport(500);
+    const target = targetAfterComposerResize(read, () => { state.clientHeight = 465; });
+    expect(target).toBeNull();
+    expect(state.scrollTop).toBe(500);
+  });
+
+  it("does not write scrollTop for ordinary single-line typing without a dock resize", () => {
+    const { read } = viewport();
+    expect(targetAfterComposerResize(read, () => {})).toBeNull();
+  });
+
+  it("accepts a subpixel bottom difference but never issues an upward correction", () => {
+    const { state, read } = viewport(899.5);
+    expect(targetAfterComposerResize(read, () => { state.clientHeight = 500; })).toBe(1000);
+    const shrinking = viewport(900);
+    expect(targetAfterComposerResize(shrinking.read, () => {
+      shrinking.state.clientHeight = 700;
+      shrinking.state.scrollTop = 800; // Browser clamps naturally when dock contracts.
+    })).toBeNull();
+  });
+
+  it("runs the local textarea resize even if no transcript exists", () => {
+    let called = false;
+    expect(targetAfterComposerResize(() => null, () => { called = true; })).toBeNull();
+    expect(called).toBe(true);
   });
 });

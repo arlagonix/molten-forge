@@ -24,3 +24,9 @@ export function formatSessionDate(
     ? ENGLISH_TIME_FORMATTER.format(date)
     : `${date.getDate()} ${ENGLISH_SHORT_MONTH_FORMATTER.format(date)}`;
 }
+
+/** Shared commit rules for sidebar and header inline rename. */
+export function changedSessionName(draft: string, original: string, cancelled: boolean, disabled: boolean): string | null {
+  const name = draft.trim();
+  return cancelled || disabled || !name || name === original ? null : name;
+}

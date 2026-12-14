@@ -1,11 +1,16 @@
 import { memo, type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { formatCompactTokens } from "../core/token-format";
+import { formatSessionCost } from "../core/session-cost";
+import { formatAssistantTps } from "../core/message-throughput";
 
 export type ContextUsageDetails = {
   inputTokens: number;
   outputTokens: number;
+  averageTps: number | undefined;
   cachedTokens: number;
   cacheHitPercent: number;
+  costUsd: number | null;
   usedTokens: number | null;
   contextLimit: number;
   contextPercent: number | null;
@@ -43,9 +48,7 @@ function formatTokens(value: number | null | undefined): string {
 function formatHeaderTokens(value: number | null | undefined): string {
   const safe = finiteTokenCount(value);
   if (safe === null) return "?";
-  if (safe >= 1_000_000) return `${(safe / 1_000_000).toFixed(safe >= 10_000_000 ? 0 : 1)}M`;
-  if (safe >= 1_000) return `${(safe / 1_000).toFixed(safe >= 100_000 ? 0 : 1)}k`;
-  return `${Math.round(safe)}`;
+  return formatCompactTokens(safe);
 }
 
 function roundedPercent(value: number | null | undefined): string {
@@ -62,6 +65,7 @@ export function ContextUsagePanel({ details }: { details: ContextUsageDetails })
   const percent = roundedPercent(details.contextPercent);
   const used = details.usedTokens === null ? "—" : formatTokens(details.usedTokens);
   const limit = formatTokens(details.contextLimit);
+  const cost = formatSessionCost(details.costUsd);
 
   return (
     <div className="context-popover-panel">
@@ -100,6 +104,8 @@ export function ContextUsagePanel({ details }: { details: ContextUsageDetails })
           <div><span>Cached</span><b className="context-usage-value-cache">{formatTokens(details.cachedTokens)}</b></div>
           <div><span>Cache hit</span><b className="context-usage-value-hit">{roundedPercent(details.cacheHitPercent)}</b></div>
           <div><span>Output</span><b className="context-usage-value-output">{formatTokens(details.outputTokens)}</b></div>
+          <div title="Average output throughput across model requests with valid Pi timing metadata (includes first-token latency, excludes tool execution)"><span>Average speed</span><b>{formatAssistantTps(details.averageTps) || "—"}</b></div>
+          {cost !== null && <div><span>Cost</span><b className="context-usage-value-cost">{cost}</b></div>}
         </div>
       </section>
 
@@ -134,6 +140,7 @@ export const ContextUsagePopover = memo(function ContextUsagePopover({ variant, 
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const [popoverStyle, setPopoverStyle] = useState<CSSProperties>({});
   const percent = roundedPercent(details.contextPercent);
+  const cost = formatSessionCost(details.costUsd);
 
   const updatePopoverPosition = useCallback(() => {
     const root = rootRef.current;
@@ -209,6 +216,7 @@ export const ContextUsagePopover = memo(function ContextUsagePopover({ variant, 
           <span className="token-stat token-stat-output">↑{formatHeaderTokens(details.outputTokens)}</span>
           <span className="token-stat token-stat-cache" title="Cached input tokens">C{formatHeaderTokens(details.cachedTokens)}</span>
           <span className="token-stat token-stat-hit" title="Cache hit = cached / (input + cached)">H{roundedPercent(details.cacheHitPercent)}</span>
+          {cost !== null && <span className="token-stat token-stat-cost" title="Session cost (USD)">{cost}</span>}
           <span className="token-stat token-stat-context">{details.usedTokens === null ? "?" : formatHeaderTokens(details.usedTokens)}/{formatHeaderTokens(details.contextLimit)}</span>
           <span className="token-stat token-stat-context-percent">{percent}</span>
         </button>

@@ -1,6 +1,6 @@
-"""Guard the pre-v0.36.88 user-message palette, without reintroducing blur.
+"""Keep dark user bubbles unchanged and light bubbles pale and readable.
 
-The foreground palette change intentionally excludes wallpaper pane tints.
+The palette change intentionally excludes wallpaper pane tints and blur.
 """
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -22,7 +22,24 @@ with sync_playwright() as pw:
         values = page.evaluate('''() => {
           const bubble = getComputedStyle(document.querySelector('.user-bubble'));
           const tool = getComputedStyle(document.querySelector('.tool'));
-          return {bubble: bubble.backgroundColor, tool: tool.backgroundColor,
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 1;
+          const ctx = canvas.getContext('2d');
+          const luminance = (color, base) => {
+            ctx.clearRect(0, 0, 1, 1);
+            ctx.fillStyle = base;
+            ctx.fillRect(0, 0, 1, 1);
+            ctx.fillStyle = color;
+            ctx.fillRect(0, 0, 1, 1);
+            const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).map(x => {
+              x /= 255;
+              return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+            });
+            return .2126 * r + .7152 * g + .0722 * b;
+          };
+          return {bubble: bubble.backgroundColor, text: bubble.color, tool: tool.backgroundColor,
+            backgroundLuminance: luminance(bubble.backgroundColor, '#ffffff'),
+            foregroundLuminance: luminance(bubble.color, '#ffffff'),
             blur: bubble.backdropFilter || bubble.webkitBackdropFilter || 'none'};
         }''')
         assert values['blur'] == 'none', f'User message backdrop blur in {theme}: {values}'
@@ -38,6 +55,10 @@ with sync_playwright() as pw:
         assert abs(alpha - expected) < .005, f'{theme} original user message opacity lost: {values}'
         if theme == 'dark':
             assert values['bubble'].startswith('rgba(52, 55, 59,'), f'Dark user message gray hue changed: {values}'
-        print(f'{theme}: original user message background {values["bubble"]}, blur none')
+            assert values['text'] == 'rgb(226, 227, 228)', f'Dark user message text changed: {values}'
+        else:
+            assert values['backgroundLuminance'] > .5, f'Light bubble must be pale: {values}'
+            assert (values['backgroundLuminance'] + .05) / (values['foregroundLuminance'] + .05) >= 4.5, f'Light bubble contrast too low: {values}'
+        print(f'{theme}: background {values["bubble"]}, text {values["text"]}, blur none')
     browser.close()
-print('PASS: original user-message palette restored in both themes')
+print('PASS: dark palette preserved and light bubble readable')

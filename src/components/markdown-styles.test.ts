@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 const styles = readFileSync(fileURLToPath(new URL("../styles.css", import.meta.url)), "utf8");
 const codeViewerSource = readFileSync(fileURLToPath(new URL("./code-viewer.tsx", import.meta.url)), "utf8");
+const markdownRendererSource = readFileSync(fileURLToPath(new URL("./markdown-renderer.tsx", import.meta.url)), "utf8");
 
 describe("Pi semantic Markdown/code visual contracts", () => {
   it.each([
@@ -65,8 +66,18 @@ describe("Pi semantic Markdown/code visual contracts", () => {
     expect(styles).toMatch(/\.thinking-preview,[\s\S]*?color:\s*var\(--pi-thinking-text\);/);
   });
 
+  it("sizes task list checkboxes independently from full-width form inputs", () => {
+    // The generic input rule uses width: 100%; GFM checkboxes must override it
+    // or the native checkmark is rendered in the middle of the entire row.
+    expect(styles).toMatch(/\.markdown-body input\[type="checkbox"\]\s*\{[^}]*width:\s*16px;[^}]*height:\s*16px;[^}]*padding:\s*0;/);
+    expect(styles).toMatch(/\.markdown-body li\.task-list-item\s*\{[^}]*list-style:\s*none;/);
+  });
+
   it("keeps tables horizontally scrollable without forcing the chat wider", () => {
     expect(styles).toMatch(/\.markdown-table-scroll\s*\{[\s\S]*?overflow-x:\s*auto;/);
+    const wrappers = [...styles.matchAll(/\.markdown-table-scroll\s*\{([^}]*)\}/g)].map(match => match[1]);
+    expect(wrappers.some(rule => /scrollbar-gutter:\s*auto;/.test(rule))).toBe(true);
+    expect(wrappers.every(rule => !/scrollbar-gutter:\s*stable/.test(rule))).toBe(true);
     expect(styles).toMatch(/\.markdown-table-scroll\s*>\s*table\s*\{[\s\S]*?width:\s*max-content;[\s\S]*?min-width:\s*100%;/);
   });
 
@@ -81,6 +92,18 @@ describe("Pi semantic Markdown/code visual contracts", () => {
   it("only shows the fullscreen horizontal scrollbar when code actually overflows", () => {
     expect(styles).toMatch(/\.chat-code-block-fullscreen \.chat-code-viewer \.cm-scroller\s*\{[\s\S]*?overflow-x:\s*auto;[\s\S]*?overflow-y:\s*auto;/);
     expect(styles).toMatch(/\.chat-code-block-fullscreen \.chat-code-viewer \.cm-content\s*\{[\s\S]*?min-width:\s*0;/);
+  });
+
+  it("fits fullscreen Mermaid to available viewport space without changing normal previews or code fullscreen", () => {
+    // The large viewport class only belongs to an open Mermaid diagram preview,
+    // never the regular code fullscreen or inline diagram.
+    expect(markdownRendererSource).toMatch(/isMermaid && fullscreenDiagramPreview \? " code-fullscreen-surface-mermaid"/);
+    expect(styles).toMatch(/\.code-fullscreen-surface-mermaid\s*\{[^}]*width:\s*calc\(100dvw - 32px\);/);
+    expect(styles).toMatch(/\.chat-code-block-fullscreen \.mermaid-preview svg\s*\{[^}]*width:\s*100%;[^}]*height:\s*100%;/);
+    // Mermaid emits inline max-width on some SVG types; the fullscreen override
+    // must be able to overrule it while keeping the ordinary preview unchanged.
+    expect(styles).toMatch(/\.chat-code-block-fullscreen \.mermaid-preview svg\s*\{[^}]*max-width:\s*none !important;/);
+    expect(styles).toMatch(/\.mermaid-preview svg\s*\{[^}]*width:\s*auto;[^}]*height:\s*auto;/);
   });
 
   it("keeps the sticky line-number gutter opaque over horizontally scrolled code", () => {

@@ -20,11 +20,15 @@ Dark-theme styling should remain visually compatible with the existing Pi wrappe
 
 General settings expose three application-font choices:
 
-- `Sans` — the normal Molten Forge UI stack.
+- `Sans` — bundled IBM Plex Sans (via `@fontsource/ibm-plex-sans`), followed by the previous Segoe UI stack.
 - `Mono` — bundled `JetBrains Mono` (via `@fontsource/jetbrains-mono`) first, then `Cascadia Code`, `SFMono-Regular`, `Consolas`, and the platform monospace fallback.
 - `Miracode` — vectorized Minecraft-inspired mono face (IdreesInc/Miracode v1.0), with a JetBrains Mono fallback. The previous `monocraft` and `computer-modern` choices migrate automatically to Miracode. `scripts/prepare-miracode.mjs` attempts to fetch the pinned official release, verifies its SHA-256, and never blocks compilation when the asset cannot be downloaded. To activate it offline, copy the official `Miracode.ttf` into `public/fonts/`.
 
-The choice is persisted in local storage and applied to the root so chat text, settings, controls, and code surfaces switch together. JetBrains Mono remains the default code face for Sans and Mono. Miracode applies to both normal UI and code when selected. The compiled app can use a locally cached Miracode font without runtime network access.
+Mono is the default for new installations or absent/invalid preferences; existing explicit selections are retained. The choice is persisted in local storage and applied to the root so chat text, settings, controls, and code surfaces switch together. JetBrains Mono remains the default code face for Sans and Mono. Miracode applies to both normal UI and code when selected. The compiled app can use a locally cached Miracode font without runtime network access.
+
+General settings also provide `Letter spacing`, a live slider from −1 to +1 px in 0.1 px increments. The selected font mode has its own persisted value (Sans 0 px, Mono −0.5 px, Miracode 0 px by default), shared across themes. Normal UI and transcript text inherit the root spacing; explicit decorative label tracking, CodeMirror and KaTeX retain their own spacing. The `Font size` slider adjusts normal chat text and the composer from 12 to 20 px in 1 px increments, independently per font. Defaults are Sans 16 px, Mono 15 px, Miracode 16 px. Compact activity and code editor sizes remain separate. Line height remains 160%.
+
+The `UI size` slider controls native Tauri WebView zoom from 80 to 120% in 5% increments (default 100%), independently of the selected font. It scales the entire rendered interface, including chat, icons and spacing, without changing CSS-pixel geometry or Pi settings. The main webview has only the additional `core:webview:allow-set-webview-zoom` permission. Both settings persist locally and apply without restarting; zoom updates are briefly debounced during slider movement.
 
 ## Settings workspace
 
@@ -34,24 +38,32 @@ The section list is data-driven. v0.36.16 intentionally exposes only `General`; 
 
 ## Backgrounds
 
-Background images are enabled by default.
+Backgrounds are enabled by default. Static images, GIFs and videos share a single wallpaper layer and per-theme storage. Its stacking changes only in the optional surface-blur mode.
 
 The settings screen contains:
 
 The wallpaper overlay slider and both theme-specific background pickers are
 separated by the same subtle row dividers in dark and light themes.
 
-- `Show background image` — master toggle that hides or restores the image without deleting custom choices.
-- `Light background` — uses the bundled light Molten Forge image unless a custom light image is selected.
-- `Dark background` — uses the bundled dark Molten Forge image unless a custom dark image is selected.
-- `Choose…` — select a JPEG, PNG, WebP, or AVIF image for that theme.
+- `Show background` — master toggle that hides or restores the wallpaper without deleting custom choices.
+- `Surface blur` — global 0–30 px slider, default 0 px, persisted independently of theme and wallpaper selection. See the optional surface blur section below.
+- `Light background` — uses the bundled light Molten Forge image unless a custom light media is selected.
+- `Dark background` — uses the bundled dark Molten Forge image unless a custom dark media is selected.
+- `Choose…` — select a JPEG, PNG, WebP, AVIF, GIF, MP4 or WebM file for that theme. The WebView validates the file before it replaces the saved background; unsupported codecs or unreadable files are rejected.
+- `Background sizing` — Fit (`contain`, no cropping), Cover (`cover`, fills the window with cropping, default), or Stretch (`fill`, fills the window without preserving proportions). Applies to static images, GIFs, videos and their fallback images in the main window.
+- `Horizontal alignment` — Left, Center (default), or Right.
+- `Vertical alignment` — Top, Center (default), or Bottom. Both alignment preferences are shared across themes and persisted independently of sizing. They control unused space in Fit and the visible crop in Cover; Stretch has no unused space or crop, so alignment has no visual effect. Changing alignment updates CSS without restarting playback.
+- `Video playback speed` — 0.5×, 1× or 2× (default 1×); native videos loop.
+- `Background audio` — off by default; enable to hear MP4/WebM audio when playback is active. If autoplay policy blocks audible playback, the wallpaper attempts muted playback and retries audio on a pointer or keyboard interaction.
+- `Background volume` — 0–100% (default 50%). The saved level is retained when audio is disabled. Independent of notification audio; changing volume or sizing does not recreate the video. Audio, volume and sizing are global persisted preferences shared across light/dark themes.
+- `Pause animated backgrounds when inactive` — on by default. Videos pause and resume; GIFs are removed while inactive and restored on focus because native GIF images do not have a pause or playback-rate API.
 - `Clear` — remove only the custom image for that theme and return to the bundled default.
 
 Light and dark custom backgrounds are independent. Switching theme must never overwrite the other theme's custom background.
 
-Custom image blobs are stored in IndexedDB rather than local storage so normal image sizes do not depend on the small local-storage quota. Local storage contains only lightweight appearance preferences.
+Custom media blobs are stored in IndexedDB rather than local storage so normal image sizes do not depend on the small local-storage quota. Local storage contains only lightweight appearance preferences.
 
-If a stored custom image is missing or invalid, the app falls back to the bundled default for that theme rather than losing the rest of the appearance settings.
+If a stored custom image is missing or invalid, the app falls back to the bundled default for that theme rather than losing the rest of the appearance settings. Animated media falls back to the bundled image if playback fails. Animated media is not decoded in the startup loading screen, and is not mounted when the overlay is at 0% or backgrounds are disabled. Changing wallpaper after startup does not remount the transcript.
 
 ## Testing expectations
 
@@ -76,6 +88,8 @@ The old Electron Molten Forge light theme is still the reference for application
 - a grouped runtime block owns one shared surface. Nested Thinking/tool rows inside that group must remain transparent so the light theme never stacks mismatched card colors.
 
 These are chrome/surface rules and are intentionally separate from Pi's semantic content colors below.
+
+User-message bubbles in light mode use a pale neutral tint (`oklch(0.89 0.009 95 / .90)`) with the normal foreground and theme border; the darker user-message palette in dark mode is unchanged.
 
 ## Pi semantic content colors
 
@@ -116,6 +130,10 @@ The read-only Skills list pane must use the same effective sidebar width as the 
 - The enlarged skill viewer uses the full viewport height less 16px on each side (`height: calc(100dvh - 32px)`), retaining fixed dialog header and internally scrolling CodeMirror.
 - No Pi runtime changes and no changes to general chat code viewers.
 
+## Skills preview refinements (v2.2.0)
+
+The skill detail heading and scrolling form share the same horizontal padding, maximum width and reserved scrollbar gutter. Footer and detail action buttons use distinct foreground-tinted hover and keyboard-focus surfaces in both themes, without changing button dimensions. The read-only folder preview resolves the selected skill's installation root (including symbolic links and Windows junctions) and includes `SKILL.md` even when it is the only file. It never traverses nested links and retains the depth, entry and scan limits; linked manifests are listed by name only.
+
 ## Idle and generation animation budget (v0.36.87)
 
 The dark molten wordmark and in-chat `Composing` text retain their gradient colors but **never animate `background-position`**. The eight spinner leaves also retain a static gradient. Only the parent Radix spinner rotates (stepped `transform`). This avoids forcing the WebView2 renderer to continuously repaint gradient-clipped text and tiny leaf backgrounds. The initial startup/loading splash remains separately animated while starting.
@@ -124,7 +142,7 @@ A browser regression fixture exercises real production CSS in light/dark themes:
 
 ## Content surface paint budget and streaming (v0.36.88–v0.36.89)
 
-For both dark and light themes, **foreground** surfaces (agent bubbles,
+For both dark and light themes, **foreground** surfaces at the default 0 px (agent bubbles,
 Thinking/tool blocks, model/command popovers, settings cards, headers, and the
 composer) use opaque theme tokens without `backdrop-filter`.
 User-message bubbles are an intentional color/alpha exception: their historical
@@ -165,7 +183,7 @@ change transcript virtualization or scroll ownership to implement batching.
 
 The normal chat workspace is intentionally inset from the window frame, like
 OpenCode Desktop v2.2.2. Its panel begins below a 40px outer title strip,
-with 6px right/bottom gutters, a 10px corner radius and a faint outer edge.
+with 6px right/bottom gutters, square corners (0px radius) and a faint outer edge.
 The project sidebar remains full-height, with no continuous dividing rail or
 header/footer rules; session selection uses a fill rather than an outline.
 When collapsed, the chat panel also gains a 6px left gutter. The fixed window
@@ -209,7 +227,7 @@ syntax colors or to foreground cards (`--app-glass-medium`).
 
 ## Continuous wallpaper opacity and shared compositing (Phase 4.4.2)
 
-The 0–25% wallpaper slider uses one rendering path at every value, including
+With surface blur off, the 0–25% wallpaper slider uses one rendering path at every value, including
 0%. The connected application shell owns one non-interactive `::after` layer
 with `opacity: var(--mf-wallpaper-overlay-opacity, 0)` above the entire UI,
 including the solid shell, chat/Settings panels, titlebar and floating composer.
@@ -231,3 +249,12 @@ New installations and users without a stored overlay preference start at 10%.
 Previously stored settings, including explicit 0%, are never overwritten.
 `readWallpaperOverlayPercent` in `src/core/appearance.ts` handles missing, malformed,
 and unavailable browser storage; the Settings slider remains 0–25%.
+
+
+## Optional global surface blur
+
+General → Background → **Surface blur** uses one persisted 0–30 px value for both themes. It applies live through `--mf-surface-blur` and the connected shell's `surface-blur-enabled` class. Missing, malformed or unavailable storage resolves to 0 px. The default/off state preserves the original OpenCode overlay, opaque surfaces and transcript mask without creating a backdrop-filter stacking context.
+
+With positive blur and browser support, the single existing wallpaper moves below the UI; the workspace and selected surfaces use translucent semantic tints. The underlay opacity is doubled (still zero at 0% wallpaper) to compensate for these tints. The sidebar, chat/Settings headers, composer, Markdown table scroll wrapper, runtime/activity cards (including Compact and Semi Compact), retry cards and Settings panels/read-only skill fields use actual CSS `backdrop-filter`. Grouped tool/thinking rows share their parent's filter rather than stacking one per row. Compact mode filters each actual `.compact-activity-block`, leaving the `.compact-tool-details` layout wrapper and gaps transparent. The workspace itself is not filtered. Popovers, code editors and the startup screen retain their existing styles. The Settings sidebar titlebar inherits the sidebar filter.
+
+The transcript mask would isolate backdrop sampling. Only in glass mode, disable the mask and rely on the existing clipped transcript grid row (no painted gradient or shadow above the composer). The dock stays transparent; only the actual composer surface is filtered. The original 20 px mask is restored at 0 px. Animated media remains one mounted layer and the master background toggle and playback lifecycle are unchanged. GPU cost for video wallpaper and many filtered cards depends on WebView2 and hardware; use 0 px for the original rendering cost. The Chromium fixture `tests/surface-blur.browser.py` checks real wallpaper pixel differences, the live setting, both themes, all major surfaces and off-state restoration.

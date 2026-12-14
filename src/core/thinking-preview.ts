@@ -1,3 +1,5 @@
+import { ACTIVITY_PREVIEW_MAX_CHARS, leadingActivityPreview } from "./activity-preview";
+
 export const THINKING_PREVIEW_INTERVAL_MS = 50;
 
 export function cleanThinkingPreviewLine(value: string) {
@@ -14,6 +16,10 @@ export function firstThinkingPreviewLine(content: string) {
     if (cleaned) return cleaned;
   }
   return "";
+}
+
+export function leadingThinkingPreview(content: string, maxChars = ACTIVITY_PREVIEW_MAX_CHARS) {
+  return leadingActivityPreview(content.split(/\r\n?|\n/).map(cleanThinkingPreviewLine).join(" "), {}, maxChars);
 }
 
 export function lastThinkingPreviewLine(content: string) {

@@ -1,0 +1,23 @@
+# Human-readable tool descriptions
+
+Molten Forge loads `src/pi/molten-forge-tool-descriptions.js` using the existing optional RPC `-e` extension argument. It uses modules from the system-installed Pi; no new app dependency, global configuration, or extra model request is required.
+
+## Native tool registration
+
+At `session_start`, the extension considers only the active core `read`, `write`, `bash`, and `edit` tools. It verifies the registry identifies each as the original built-in (`sourceInfo.source === "builtin"`, `sourceInfo.path === "builtin:<name>"`) before using the corresponding native `create*ToolDefinition` factory. Other tools, inactive tools, existing overrides (including third-party Bash replacements), and existing `required_description` fields are left alone. It preserves Pi's effective shell settings and image auto-resize setting; if the necessary APIs or factories are unavailable, the relevant tool is left native. The optional startup extension remains safe to disable.
+
+The wrapper registers the original complete definition with the same name, retaining its native prompt contribution, argument preparation, constraints, output schema, and renderers. It adds a first `required_description` string property to the registered schema's properties and required array. The string must be nonempty and contain a non-whitespace character; the 5–12-word instruction is guidance, not a word-count validator. Pi validates the registered schema. The execution wrapper removes only the added metadata from a new arguments object and delegates to the original implementation with the original call ID, cancellation signal, update callback and execution context. The original schema and persisted call arguments are not mutated by Molten Forge.
+
+There is no model-context projection, provider inspection, fingerprinting, request-local prompt injection, custom call-rejection hook, assistant-message replacement or new metadata sidecar. Pi owns validation, session history and execution. Descriptions are now normal assistant tool-call arguments. A model can still emit invalid arguments, and Pi may reject them; provider-side enforcement varies. The feature does not override `powershell`, `grep`, `find`, `ls`, MCP, or extension tools. Tools made active later by another extension are not automatically decorated; changing registry entries after `session_start` is outside the wrapper's control.
+
+## Presentation and compatibility
+
+The existing UI reads labels in priority order: `required_description`, legacy `human_readable_description`, `description`, `title`, `intent`, then the original preview. Native and third-party tools that already provide labels may still display them. Live argument snapshots and finalized tool calls supply labels; the UI retains them if execution events omit them. The original arguments and results remain available when expanded. Direct user Bash is unchanged.
+
+For older conversations, the read-only history decoder still recognizes `molten-forge.tool-descriptions.v1` custom entries on the active branch. This preserves previous labels without writing or rewriting session history. On older Pi versions without `get_entries`, those old sidecar labels may be unavailable. New descriptions need no separate persistence.
+
+General → Human-readable tool descriptions is disabled by default. Toggling restarts an idle connected Pi with the new setting and restores the active saved session. The toggle is disabled while busy, connecting or switching projects. The existing incognito confirmation and disconnected preference behavior are unchanged. Older versions that cannot safely identify or recreate native tools retain native tools and ordinary UI fallbacks.
+
+## Verification
+
+`npm run test` includes the native registration/delegation mocks, the existing UI/history tests, and settings reload tests. `npm run test:rust` checks extension materialization. The mocked schema tests do not exercise a real Pi/provider validator. On the installed Windows Pi, enable the setting and test a fresh and resumed conversation: call read, write, edit and bash, including parallel calls and streaming output; check saved JSONL tool-call arguments for `required_description`; verify missing descriptions are handled by native validation; reopen the conversation; disable the setting and verify unmodified tools return. Test a third-party Bash override and `terminal_wait`/MCP tools to confirm that no new required field is imposed on them. Verify shell prefix/path and edit diffs still work. A model may not follow the new schema, and other extensions may replace registrations after startup; real Pi/provider integration must be checked on the installed version.

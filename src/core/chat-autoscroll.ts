@@ -26,11 +26,43 @@ export type ReaderAnchorCorrectionInput = {
   desiredViewportOffset: number;
 };
 
+/** An empty or short chat has no meaningful reader scroll position. A wheel,
+ * scrollbar-gutter click or Up key cannot move away from the live bottom if
+ * the transcript has no scroll range. Ignore subpixel layout noise. */
+export function chatHasScrollableContent(geometry: Pick<ScrollGeometry, "scrollHeight" | "clientHeight">) {
+  return geometry.scrollHeight - geometry.clientHeight > AUTO_FOLLOW_RESUME_THRESHOLD_PX;
+}
+
 export function chatDistanceFromBottom(geometry: ScrollGeometry) {
   return Math.max(
     0,
     geometry.scrollHeight - geometry.scrollTop - geometry.clientHeight,
   );
+}
+
+/**
+ * The composer owns textarea sizing, but the transcript owns scrolling.
+ * Capture the physical bottom BEFORE a draft changes the grid row, then read
+ * it again AFTER. Manual readers away from the bottom keep their scrollTop;
+ * manual readers at the bottom must not be pushed off it by a growing editor.
+ *
+ * Return a target, not a DOM write: the app's single scroll controller records
+ * programmatic writes, and neither Composer nor the virtualizer becomes a
+ * competing transcript scroll owner.
+ */
+export function targetAfterComposerResize(
+  geometry: () => ScrollGeometry | null,
+  resize: () => void,
+): number | null {
+  const before = geometry();
+  const wasAtBottom = before !== null && shouldResumeAutoFollow(chatDistanceFromBottom(before));
+  resize();
+  if (!wasAtBottom) return null;
+  const after = geometry();
+  if (!after) return null;
+  const target = stickyScrollTarget(after);
+  // Let the browser clamp naturally on contraction; never scroll upward.
+  return target > after.scrollTop + STICKY_SCROLL_SETTLE_EPSILON_PX ? target : null;
 }
 
 export function historyLandingPosition(itemCount: number): "top" | "bottom" {
@@ -67,6 +99,37 @@ export function shouldResumeAutoFollow(distanceFromBottom: number) {
   return distanceFromBottom <= AUTO_FOLLOW_RESUME_THRESHOLD_PX;
 }
 
+/** Window/Settings reentry can leave WebView2's virtual list with stale
+ * measurements, or a frozen visual snapshot even though the reader is back
+ * at the live bottom. Recover only when the reader has not deliberately
+ * moved away from the active conversation. */
+export function liveTranscriptForegroundAction({
+  isStreaming,
+  isFollowing,
+  hasFrozenSnapshot,
+  distanceFromBottom,
+  isScrollable,
+}: {
+  isStreaming: boolean;
+  isFollowing: boolean;
+  hasFrozenSnapshot: boolean;
+  distanceFromBottom: number;
+  isScrollable: boolean;
+}): "none" | "remeasure" | "resume" {
+  if (!isStreaming) return "none";
+  if (hasFrozenSnapshot) {
+    return shouldResumeAutoFollow(distanceFromBottom) ? "resume" : "none";
+  }
+  // A normal focus event is not a scroll or a reason to reset TanStack's
+  // measurements. The live ResizeObserver + bottom lerp already owns layout;
+  // forcing another measure/jump here visibly moves text on every Alt+Tab.
+  if (isFollowing) return "none";
+  // An old or interrupted transition may have disabled follow before the
+  // first short message could create a frozen snapshot. There is no reader
+  // position to preserve in a non-scrollable transcript.
+  return !isScrollable ? "resume" : "none";
+}
+
 export function shouldShowScrollToBottomButton(distanceFromBottom: number) {
   return distanceFromBottom >= SCROLL_TO_BOTTOM_BUTTON_THRESHOLD_PX;
 }
@@ -97,6 +160,13 @@ export function readerScrollTopForAnchor(input: ReaderAnchorCorrectionInput) {
     Math.max(0, input.scrollTop + delta),
     Math.max(0, input.maxScrollTop),
   );
+}
+
+/** An activity disclosure click/Enter is not reader scroll intent while Pi is
+ * actively auto-following. Otherwise the visual transcript freezes at the
+ * first interaction, hiding new Thinking/tools until agent_settled. */
+export function shouldKeepLiveFollowOnActivityInteraction(isStreaming: boolean, isFollowing: boolean): boolean {
+  return isStreaming && isFollowing;
 }
 
 export function keyboardStopsAutoFollow(key: string) {

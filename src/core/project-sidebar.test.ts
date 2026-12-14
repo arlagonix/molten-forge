@@ -32,6 +32,8 @@ describe("project sidebar metadata", () => {
     expect(nextVisibleSessionCount(5, 81, "less")).toBe(5);
     expect(nextVisibleSessionCount(80, 81, "more")).toBe(81);
     expect(nextVisibleSessionCount(81, 81, "less")).toBe(80);
+    expect(nextVisibleSessionCount(81, 81, "reset")).toBe(5);
+    expect(nextVisibleSessionCount(15, 18, "reset")).toBe(5);
   });
 
   it("sorts sessions and projects by activity independently of opening order", () => {

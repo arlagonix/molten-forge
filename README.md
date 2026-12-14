@@ -2,19 +2,21 @@
 
 **A lightweight desktop interface for the [Pi coding agent](https://github.com/earendil-works/pi).**
 
-Molten Forge 2.0.0 is a new Tauri-based implementation of the original Molten Forge desktop application. It launches the Pi CLI in RPC mode and provides a graphical workspace for agent conversations, projects, session history, tool output, and model selection. **Pi is installed separately**; Molten Forge does not fork or bundle the agent.
+Molten Forge 2.x is a Tauri-based implementation of the original Molten Forge desktop application. It launches the Pi CLI in RPC mode and provides a graphical workspace for agent conversations, projects, session history, tool output, and model selection. **Pi is installed separately**; Molten Forge does not fork or bundle the agent.
 
-[2.0.0 release notes](docs/releases/v2.0.0.md) · [Changelog](CHANGELOG.md) · [Documentation](docs/README.md) · [GitHub releases](https://github.com/arlagonix/molten-forge/releases)
+[2.2.0 release notes](docs/releases/v2.2.0.md) · [Changelog](CHANGELOG.md) · [Documentation](docs/README.md) · [GitHub releases](https://github.com/arlagonix/molten-forge/releases)
 
 ## Features
 
 - **Pi-powered conversations:** live text, Thinking, tool calls, retries, and persistent Pi sessions.
-- **Projects and history:** per-folder conversations, recent activity sorting, switching, and paginated lists.
+- **Projects and history:** per-folder conversations, threaded/flat history, search, rename, delete, branching, regeneration, incognito sessions, and read-only browsing during generation.
 - **Steer / Follow-up:** queue messages during generation, inspect the queue, or retrieve its contents into the composer.
-- **Model controls:** searchable model picker, thinking controls, context and token usage telemetry.
-- **Rich transcripts:** Markdown and math, syntax-highlighted read-only CodeMirror, tool input/output, downloads, and fullscreen code views.
+- **Model controls:** searchable model picker, thinking controls, context, token usage, session cost, and inference throughput telemetry.
+- **Rich transcripts:** Markdown, math and Mermaid diagrams, syntax-highlighted read-only CodeMirror, tool input/output, downloads, and fullscreen code views.
 - **Attachments:** image/file picker, clipboard paste, drag and drop, and managed local file storage.
-- **Appearance:** system/light/dark themes, adjustable text and chat width, custom background images, and a background-visibility toggle.
+- **Appearance:** system/light/dark themes, per-font size and letter spacing, UI scale, chat width, static/animated wallpapers, and optional surface blur.
+- **Interactive extensions:** inline Pi questions, multiline input and optional native tool descriptions.
+- **Optional text to speech:** system voices or configured speech APIs, manual and per-chat automatic playback, voice selection and independent audio volume.
 - **Desktop integration:** frameless window chrome, external links, folder actions, and optional response-completion notifications.
 
 ## Requirements
@@ -70,7 +72,7 @@ Molten Forge intentionally uses Pi's existing storage and APIs rather than imple
 
 ## Data and privacy
 
-Pi controls its own session history and provider credentials. Molten Forge stores UI preferences and managed attachments locally. The Tauri application identifier is `com.moltenforge.pi` and has **not** changed with the public-facing rename. See [attachments](docs/attachments.md) and [appearance](docs/appearance.md) for storage behavior.
+Pi controls its own session history and provider credentials. Molten Forge stores UI preferences and managed attachments locally. Incognito avoids saved Pi sessions but is not a sandbox. Optional speech playback can send assistant text to the configured speech service; speech API keys remain in memory for the running application. The Tauri application identifier is `com.moltenforge.pi` and has **not** changed with the public-facing rename. See [attachments](docs/attachments.md) and [appearance](docs/appearance.md) for storage behavior.
 
 ## Development and contributing
 

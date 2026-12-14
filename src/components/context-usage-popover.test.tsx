@@ -7,8 +7,10 @@ import { ContextUsagePanel, ContextUsagePopover, type ContextUsageDetails } from
 const details: ContextUsageDetails = {
   inputTokens: 2_800_000,
   outputTokens: 239_000,
+  averageTps: 42.8,
   cachedTokens: 76_000_000,
   cacheHitPercent: 97,
+  costUsd: null,
   usedTokens: 97_200,
   contextLimit: 262_000,
   contextPercent: 37.1,
@@ -49,6 +51,26 @@ describe("ContextUsagePopover", () => {
     expect(html).toContain('class="context-usage-value-cache"');
     expect(html).toContain('class="context-usage-value-hit"');
     expect(html).toContain('class="context-usage-value-output"');
+  });
+
+  it("shows average speed only in the detail panel, with a missing-data fallback", () => {
+    const html = renderToStaticMarkup(<ContextUsagePanel details={details} />);
+    expect(html).toContain(">Average speed</span><b>42.8 tok/s</b>");
+    expect(renderToStaticMarkup(<ContextUsagePanel details={{ ...details, averageTps: undefined }} />)).toContain(">Average speed</span><b>—</b>");
+    expect(renderToStaticMarkup(<ContextUsagePopover variant="header" details={details} />)).not.toContain("tok/s");
+  });
+
+  it("shows Pi's USD session cost in both entry points only for a positive amount", () => {
+    const paid = { ...details, costUsd: 0.412 };
+    expect(renderToStaticMarkup(<ContextUsagePopover variant="header" details={paid} />)).toContain('title="Session cost (USD)">$0.412</span>');
+    expect(renderToStaticMarkup(<ContextUsagePanel details={paid} />)).toContain('>Cost</span><b class="context-usage-value-cost">$0.412</b>');
+    for (const unavailable of [null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const free = { ...details, costUsd: unavailable };
+      expect(renderToStaticMarkup(<ContextUsagePopover variant="header" details={free} />)).not.toContain("token-stat-cost");
+      expect(renderToStaticMarkup(<ContextUsagePanel details={free} />)).not.toContain('>Cost<');
+    }
+    expect(renderToStaticMarkup(<ContextUsagePanel details={{ ...details, costUsd: 0.0039 }} />)).toContain("$0.0039");
+    expect(renderToStaticMarkup(<ContextUsagePanel details={{ ...details, costUsd: 1.46 }} />)).toContain("$1.46");
   });
 
   it("renders current context used, limit, remaining, and percent", () => {

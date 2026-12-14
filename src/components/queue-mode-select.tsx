@@ -3,6 +3,14 @@ import { memo, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { QueueDelivery } from "../core/message-queue";
 
 type Props = { value: QueueDelivery; onChange: (next: QueueDelivery) => void };
+type ComposerOption<T extends string> = { value: T; label: string; hint?: string };
+type ComposerOptionSelectProps<T extends string> = {
+  value: T;
+  modes: readonly ComposerOption<T>[];
+  label: string;
+  disabled?: boolean;
+  onChange: (next: T) => void;
+};
 
 const modes: { value: QueueDelivery; label: string; hint: string }[] = [
   { value: "steer", label: "Steer", hint: "Redirect the current run" },
@@ -11,7 +19,7 @@ const modes: { value: QueueDelivery; label: string; hint: string }[] = [
 
 /** Content-width trigger and a themed, keyboard-accessible replacement for the
  * platform select menu. State stays local to the composer control. */
-export const QueueModeSelect = memo(function QueueModeSelect({ value, onChange }: Props) {
+export function ComposerOptionSelect<T extends string>({ value, onChange, modes, label, disabled = false }: ComposerOptionSelectProps<T>) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -20,7 +28,7 @@ export const QueueModeSelect = memo(function QueueModeSelect({ value, onChange }
   const current = modes[selectedIndex] ?? modes[0];
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || disabled) return;
     const onPointerDown = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
     };
@@ -39,9 +47,12 @@ export const QueueModeSelect = memo(function QueueModeSelect({ value, onChange }
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, selectedIndex]);
+  }, [open, selectedIndex, disabled]);
 
-  const choose = (next: QueueDelivery) => {
+  useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
+
+  const choose = (next: T) => {
+    if (disabled) return;
     onChange(next);
     setOpen(false);
     triggerRef.current?.focus();
@@ -67,8 +78,9 @@ export const QueueModeSelect = memo(function QueueModeSelect({ value, onChange }
         type="button"
         ref={triggerRef}
         className={`composer-delivery-trigger${open ? " active" : ""}`}
-        title={`${current.label}: ${current.hint}`}
-        aria-label={`Message delivery mode: ${current.label}`}
+        disabled={disabled}
+        title={current.hint ? `${current.label}: ${current.hint}` : `${label}: ${current.label}`}
+        aria-label={`${label}: ${current.label}`}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((wasOpen) => !wasOpen)}
@@ -82,8 +94,8 @@ export const QueueModeSelect = memo(function QueueModeSelect({ value, onChange }
         <span>{current.label}</span>
         <ChevronDown size={12} strokeWidth={1.8} aria-hidden="true" />
       </button>
-      {open && (
-        <div className="composer-delivery-menu" role="menu" aria-label="Message delivery mode">
+      {open && !disabled && (
+        <div className="composer-delivery-menu" role="menu" aria-label={label}>
           {modes.map((mode, index) => (
             <button key={mode.value} type="button" role="menuitemradio"
               ref={(element) => { optionRefs.current[index] = element; }}
@@ -99,4 +111,8 @@ export const QueueModeSelect = memo(function QueueModeSelect({ value, onChange }
       )}
     </div>
   );
+}
+
+export const QueueModeSelect = memo(function QueueModeSelect({ value, onChange }: Props) {
+  return <ComposerOptionSelect value={value} onChange={onChange} modes={modes} label="Message delivery mode" />;
 });

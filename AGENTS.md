@@ -56,9 +56,10 @@ The old Electron Molten Forge UI is the reference for established visual behavio
 
 Important established behavior includes:
 
-- dark glass/background treatment, with translucent full-height wallpaper tints (no backdrop blur) and opaque content cards;
-- 16 px default UI/chat font;
-- 4 px default border radius unless an element is intentionally circular;
+- dark glass/background treatment, preserving the opaque OpenCode overlay by default; optional global surface blur follows `docs/appearance.md`;
+- 16 px default UI font at 100% UI scale; chat defaults to 15 px in Mono and 16 px in Sans/Miracode, independently adjustable;
+- 0 px border radius across interface surfaces and controls (flat, square corners);
+- 160% line height for readable interface text, preserving code/editor line metrics;
 - 8 px spacing between blocks inside one logical turn;
 - 32 px spacing between user/agent turns;
 - compact thinking/tool blocks and Molten Forge hover icons;
@@ -69,7 +70,7 @@ Important established behavior includes:
 - smooth streaming auto-follow that yields to real user scroll intent;
 - collapsed thinking previews that sample the live last row once per second, then show the first row after completion;
 - CodeMirror fenced-code blocks with the established syntax palette and horizontally scrollable GFM tables.
-- Sticky fenced-code headers depend on transform-free transcript virtualization. Preserve the old Electron implementation: TanStack Virtual direct DOM updates in `position` mode, containerRef-owned list sizing, and no transforms/hard-coded main-axis `top` on virtual transcript rows. Read `docs/markdown-rendering.md` before changing transcript virtualization or code-block chrome.
+- Sticky fenced-code headers depend on transform-free transcript virtualization. Use TanStack Virtual for visible ranges and unmounted space; keep mounted transcript rows in normal document flow without transforms or absolute offsets, so late height measurements cannot overlap messages. Read `docs/markdown-rendering.md` before changing transcript virtualization or code-block chrome.
 
 ## Pi integration rules
 
@@ -86,7 +87,7 @@ Important established behavior includes:
 - The lifetime `pi-record` listener must dispatch through the latest handler ref so incoming events never observe first-render React state.
 - Preserve unknown/new RPC output instead of silently dropping it when practical.
 - Extension/skill/prompt commands come from Pi discovery; interactive TUI-only commands may need wrapper mappings.
-- A single Pi process has one active session. Do not pretend background generation can survive session switching unless multiple runtimes/processes are implemented.
+- A single Pi process has one active session. During generation, users may read other saved sessions without switching Pi (see `docs/pi-rpc-lifecycle.md`). Never send a session-changing RPC or replace the live transcript for read-only browsing. Parallel generation requires separate runtimes.
 - Do not display raw internal/session metadata as chat content unless it is explicitly useful to the user.
 - Compaction/retry/tool lifecycle events should render as compact runtime activity, not as raw RPC JSON. Compaction is session maintenance: render it with the shared compact tool chrome, but keep it a hard runtime-group/parallel-tool boundary.
 - During Stop, a Pi compaction that outlives the normal abort window stays in `Stopping compaction…`; reassert abort when compaction yields and use a same-session process restart only as the long-stall fallback before authoritative resync.
@@ -107,7 +108,7 @@ Long chats are a first-class case.
 - Preserve referential identity of unchanged transcript items during streaming updates.
 - Keep expensive Markdown parsing out of unrelated renders.
 - Keep turn-level virtualization through `@tanstack/react-virtual`.
-- Transcript virtual rows are a sticky-positioning boundary: use TanStack Virtual `directDomUpdatesMode: "position"`; do not position them with CSS transforms because that breaks sticky code headers and viewport-fixed descendants.
+- Transcript virtual rows are a sticky-positioning boundary: keep mounted rows in document flow; do not position them with CSS transforms because that breaks sticky code headers and viewport-fixed descendants.
 - Keep large Markdown block virtualization; do not replace it with mounting the entire document.
 - Do not replace the scroll-follow state machine with a plain near-bottom check. Programmatic scroll events must remain distinguishable from wheel/keyboard/touch/scrollbar user intent; see `docs/chat-scroll.md`.
 - Do not recreate CodeMirror editors on every streaming delta; preserve incremental document edits and lazy language loading.

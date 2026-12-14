@@ -41,7 +41,13 @@ Explicit reader input turns auto follow off:
 - `ArrowUp`, `PageUp`, or `Home` outside editable controls;
 - touch/pen interaction in the transcript;
 - mouse interaction with the native scrollbar gutter;
-- activating a height-changing Thinking/tool/Diff/Raw control while generation is active.
+- activating a height-changing Thinking/tool/Diff/Raw control **after leaving live bottom-follow**.
+
+When Pi is streaming and auto follow still owns the viewport, activating an
+activity disclosure must not freeze incoming Pi activity. Likewise, wheels that
+a nested Thinking/tool/CodeMirror viewport can consume do not count as an outer
+transcript scroll gesture; only when the inner viewport reaches its edge does
+wheel input chain to the transcript and the usual reader ownership apply.
 
 Downward scrolling while auto follow is already off never re-enables follow merely because the reader is "near" the bottom. The reader must actually reach the bottom (within a small `2px` numerical tolerance), or explicitly press the scroll-to-bottom control / start a new prompt or command.
 
@@ -68,6 +74,15 @@ The task boundary for releasing a frozen generation is Pi's `agent_settled` even
 
 If the reader manually returns to the bottom before `agent_settled`, the frozen snapshot is released immediately and live rendering/following resumes.
 
+## Returning to the application window
+
+Restoring focus alone must **not** cause a forced scroll-to-bottom or reset
+virtualized row measurements. The normal live-follow lerp and ResizeObserver
+already track streamed content, and an unconditional focus jump makes text
+visibly move when the user is already at the bottom. Only recover a genuinely
+frozen visual snapshot (or mistaken non-scrollable short-chat follow state),
+without overriding intentional reading above the bottom.
+
 ## Reader anchor
 
 The old Molten Forge logical-anchor idea is retained, but only for the bounded final visual flush and explicit reader-triggered layout transactions such as expanding/collapsing Thinking/tools or switching Diff/Raw. It is not a continuous generation-time correction loop.
@@ -82,14 +97,15 @@ After the final flush, Molten Forge resolves the same element and corrects `scro
 
 ## Virtualization and CodeMirror geometry
 
-TanStack Virtual remains transform-free (`directDomUpdatesMode: "position"`) so sticky code headers continue to work.
+TanStack Virtual remains transform-free so sticky code headers continue to work. React commits the virtual list height (`getTotalSize()`) and each row’s `top` together rather than relying on the direct-DOM position optimization. This includes new rows in short chats that have no scrollbar or scroll event. The scroll-margin observer attaches when the first populated list appears.
 
 TanStack row-size scroll correction is disabled while:
 
+- auto follow owns the viewport, including after Pi settles;
 - Pi is streaming; or
-- Molten Forge is preserving the reader anchor through the final visual flush.
+- Molten Forge is preserving the reader anchor through the final visual flush or restoring a saved viewport.
 
-This keeps one scroll-position owner at a time. The old monotonic streaming row-height floor stays removed: virtual rows always report their real measured height, so legitimate Thinking/tool collapse cannot leave phantom blank space.
+This keeps one scroll-position owner at a time. While auto follow is armed, composer resizing re-arms the bottom loop through its geometry observer rather than issuing its own scroll write. The content observer also stays active after settlement to account for late Worked-for collapse and Markdown measurements. The old monotonic streaming row-height floor stays removed: virtual rows always report their real measured height, so legitimate Thinking/tool collapse cannot leave phantom blank space.
 
 Native browser scroll anchoring stays disabled (`overflow-anchor: none`) on both the transcript scroller and transcript content.
 
@@ -153,16 +169,25 @@ Regression coverage must include:
 - empty-history top landing and populated-history bottom landing.
 
 
-## Composer overlay clearance and horizontal stability
+## Dock-owned transcript height and horizontal stability
 
-The composer is an absolute overlay and must never participate in transcript scrolling. The transcript reserves a measured bottom clearance instead:
+The chat pane's CSS grid has two rows: a scrollable, clipped `.transcript-frame`
+first, followed by a normal-flow `.composer-dock` second. Composer, queue and
+extension widgets cannot overlap the transcript or alter its position through
+JavaScript-calculated offsets. The first row retains at least
+`min(160px, 33%)` of the pane height even when the composer is crowded.
 
-- the full `.composer-wrap` is observed with `ResizeObserver`;
-- `--composer-overlay-clearance` is the larger of the existing 190 px baseline or the measured composer overlap with the transcript plus 16 px;
-- transcript `scroll-padding-bottom` and content `padding-bottom` consume that variable;
-- the composer itself remains pinned to the chat pane.
+The transcript has 48px of bottom padding, clearing the frame's fixed 20px
+edge fade with extra space for the final message metadata and hover actions. The fade
+has no runtime measurement dependency and never extends behind the composer.
+Even if WebView2 skips painting a CSS mask during reload or a theme change,
+transcript text is physically clipped at the dock boundary.
 
-The transcript uses `scrollbar-gutter: stable` in populated, empty, and history-loading states. Session switching must not temporarily remove the gutter, because the composer mirrors the physical transcript center and even a half-scrollbar-width change is visible as horizontal jitter. Geometry synchronization rebinds when the active session changes and otherwise relies on `ResizeObserver` rather than item-count/history-loading effects.
+`scrollbar-gutter: stable` stays active in populated, empty and history-loading
+states. The composer mirrors the physical transcript center, so native
+scrollbar changes cannot make the editor jump horizontally. On layout size
+changes, the app only updates existing bottom-follow and reader-scroll state;
+no element coordinates are written.
 
 ## Settings and appearance reflow
 
@@ -187,43 +212,24 @@ Activating it is an explicit landing:
 - re-arm normal bottom-follow;
 - settle again after pending virtualizer/Markdown measurements so the control cannot land on a stale pre-flush bottom.
 
-The control sits 16px above the actual measured top of the composer overlay (`--composer-fade-inset`), rather than the 190px minimum transcript clearance. That keeps it close to a short composer and above a taller composer or queued-message strip without changing scroll padding.
+The control sits 16px above the top of the normal-flow composer dock,
+using CSS positioning relative to that dock (34px button + 16px gap).
+It follows queued messages or editor growth without any mask or viewport
+coordinate calculations.
 
+For queued messages and short-window multiline drafts, also see
+`docs/pi-queue-and-composer.md`. A ResizeObserver on the dock and scroll
+viewport only updates bottom-follow/reader scroll state when their sizes change.
 
-For queue strip and short-window multiline drafts, also see `docs/pi-queue-and-composer.md`. The resize observer tracks both the composer and chat pane, plus window resize/focus.
+## Composer edge fade (revised November 8)
 
-## Phase 4: Floating composer fade
-
-The composer **already** overlays the transcript. Preserve its absolute
-positioning, measured bottom clearance, 16px safety gap, queue/widget height
-bounds, center alignment, and existing auto-follow/reader-anchor owners.
-
-The new fade is a 16px `mask-image` gradient on the **transcript scroll viewport**,
-not a backdrop blur, tinted card, or per-message mask. Because the mask belongs
-to the viewport, its horizon remains stationary while virtualized messages
-scroll beneath it. A mask affects only appearance, not hit testing or scroll
-geometry; avoid `transform` on the virtualized rows and their sticky code headers.
-
-`--composer-fade-inset` measures the actual overlap from the transcript's bottom
-to `.composer-wrap`'s top, independently of `--composer-overlay-clearance`.
-The overlay has **no top padding**, so its measured top coincides with the first
-visible composer/queue/widget surface; otherwise the masked viewport would
-show an invisible strip immediately above the composer.
-The latter retains the 190px minimum, needed for scroll clearance and large
-composer/queue layouts. Using that minimum as the fade position would make a
-short composer hide text far above its actual top. The existing ResizeObserver
-updates both values and keeps automatic following/reader intent unchanged.
-
-The mask is disabled for empty and history-loading transcripts, and applies in
-both light/dark themes without an extra image layer or blur. It begins fading
-at the composer top and returns to full opacity 16px above it, where the last
-message is allowed to settle.
-
-
-The mask measurement effect also depends on `activeSessionPath`: the transcript
-DOM is keyed by session, so a new session must rebind its resize observation
-and re-apply the initial `--composer-fade-inset`. Otherwise the old mask may
-leave transcript text exposed beneath the absolute composer after a switch.
+The old absolute composer overlay and `--composer-overlay-clearance` /
+`--composer-fade-inset` calculations were removed after they caused transcript
+text to leak beneath the editor on reload. `.transcript-frame` is a stable
+non-scrolling grid child that ends exactly at `.composer-dock`'s top. The
+20px edge mask lives only on that frame and no longer needs a moving horizon.
+There is no backdrop blur or extra tinted slab. Empty/loading history does
+not use the mask. CSS layout, not React measurements, owns the visible edge.
 
 ## Semi Compact automatic episode contraction
 
@@ -234,3 +240,147 @@ or an independent transcript scroll writer. Existing ResizeObserver and
 virtualizer measurements own height changes; manual-reader freeze and the
 agent-settled final reader-anchor flush remain authoritative. When reduced
 motion is preferred, the transition is instantaneous.
+
+## November 8, 2026: dock and reload restoration
+
+One CSS grid owns both the transcript and composer. The normal-flow dock
+contains the footer, queue, extension widgets and scroll-to-bottom button.
+The arrow remains 16px above it. The transcript frame ends at the dock,
+so masking is only a cosmetic edge fade. No ResizeObserver or theme event
+computes a mask/composer position.
+
+For reader-owned scroll positions, each tab stores per-(project,session)
+scroll snapshots in `sessionStorage`. Snapshots include the first visible message
+ID, nested element path and viewport pixel offset. When Pi restores history,
+TanStack Virtual navigates to the original logical turn, then aligns the exact
+visible anchor over bounded late geometry updates. Numeric `scrollTop` is kept
+as a fallback for messages removed from history. Auto-follow remains active only
+for bottom-owned positions, and user wheel/pointer input interrupts restoration.
+
+State is saved after reader scrolling, before switching sessions, and on reload.
+Pi `get_state` now precedes the history request during resynchronization so
+history cannot restore using a previous session's key.
+
+
+## November 11, 2026: keeping the bottom while composing
+
+The normal-flow composer may grow as a draft wraps to additional lines. This
+shortens the transcript grid row without changing its `scrollHeight`. Browsers
+keep the old `scrollTop`, which moves a manually reached bottom out of view even
+though the reader did not scroll upward. It was most visible when manual
+bottom-follow had not yet re-armed, because the existing composer ResizeObserver
+only corrected positions owned by active follow or an explicit reader lock.
+
+Composer still owns textarea measurement and draft state. It calls one stable
+App callback around the **synchronous height write**. The scroll controller
+captures the bottom distance before the write and measures again afterward.
+When the viewport was physically at bottom (within the existing 2px tolerance),
+it corrects only **downward** to the new legal bottom and marks the write as
+programmatic. Reader-owned mid-chat positions are left alone. No React state
+updates, auto-follow rearming, extra scroll anchor, or new scroll writer are
+introduced on each keystroke. The same callback handles pane-induced textarea
+resize.
+
+Regression: `src/core/chat-autoscroll.test.ts` tests the production target
+function. `tests/composer-typing-scroll.browser.py` exercises the production CSS
+and compiled core helper, verifying one-line typing, multiline growth,
+contraction and preserving a mid-chat reader position in both themes.
+
+## November 19, 2026: foreground recovery in a short chat
+
+A chat containing only the first prompt can be much shorter than the transcript
+viewport. The blank area below the prompt does **not** mean the reader is
+away from the bottom: when `scrollHeight <= clientHeight`, the legal bottom is
+`scrollTop = 0`. Stable scrollbar gutters can still receive pointer events
+when no scrollbar is usable.
+
+Do not freeze the visible Pi transcript for wheel/Up/scrollbar-gutter input
+unless the outer transcript has a meaningful scroll range (>2px). When the
+window returns to the foreground or Settings is dismissed during an active
+Pi run, recover live following if a frozen snapshot is physically at bottom,
+or a non-scrollable short chat lost following before a snapshot existed.
+Remeasure TanStack's virtualized rows on return, then let the existing bottom
+controller settle. Never steal the viewport from a reader with a scrollable
+history who deliberately moved above the bottom. The 2px resume threshold
+is not widened; no separate auto-follow scroll writer is introduced.
+
+## Conversation search
+
+Ctrl+F searches transcript records rather than DOM elements, including collapsed
+and virtualized activity. Results are one per matching message/activity block;
+the preview contains the first match. Enter / Shift+Enter and navigation buttons
+move between results. Navigating to a result explicitly takes reader ownership
+of scroll; only the target turn temporarily uses Full display, and only its
+matching tool/Thinking block is forced open. The saved display mode and manual
+disclosure preferences are not changed. Search does not persist session data.
+
+Composer/transcript resize notifications with unchanged dimensions must not
+trigger forced bottom writes. Explicit landings retain their existing behavior;
+real dock/viewport resizes use the single normal bottom-follow controller.
+
+### Stable multiline composer measurement (November 27, 2026)
+
+Never reset the live textarea height to `auto` to measure a draft. Even if
+its final height is unchanged, the temporary grid-row contraction can clamp
+the transcript scroll position (reproduced as a 25px upward jump for a
+two-line draft). Measure a hidden, out-of-flow copy at the same width instead,
+then call the existing scroll controller only if the requested editor height
+actually changes. Ordinary typing and deletion on the same visual line must
+not cause a scroll write or restart bottom following. The browser fixture
+covers real keystrokes, explicit and wrapped lines, capped drafts, contraction,
+and manual-reader positions in both themes.
+
+### In-flow virtual transcript rows (November 27, 2026)
+
+Mounted turns occupy their actual document-flow heights. TanStack Virtual
+continues to determine the visible range and estimate unmounted space.
+A row's leading margin represents only omitted rows and inter-turn gaps;
+a trailing spacer represents the remaining unmounted suffix. No fixed
+list height or absolute row offsets are used. This prevents a new user
+message from overlapping an assistant response while row measurements
+are stale. The existing scroll ownership rules and composer measurement
+remain unchanged.
+
+### Nested flow and bounded short history (December 1, 2026)
+
+Both virtualization layers now use in-flow mounted content, with estimates
+only for omitted items. Long Markdown no longer imposes a fixed estimated
+container height or absolute block offsets: a growing editor or Markdown block
+moves subsequent text and turns immediately, before observer measurements.
+
+For up to 24 conversation turns, all turns are mounted in ordinary flow; no
+estimated spacers or virtualizer scroll correction are needed. Longer histories
+still use TanStack ranges and retain the final turn while bottom-follow is
+armed. Manual reading does not pin distant turns. Invalidation explicitly
+remeasures mounted turns instead of assuming that clearing the measurement
+cache will trigger a new ResizeObserver notification.
+
+This addresses concrete layout risks but is not a confirmed reproduction of the
+intermittent Windows/WebView2 painting failure. The composer and edge fade are
+unchanged.
+
+### Retry recovery (December 1, 2026)
+
+Removing an active provider retry notice also checks for a stale frozen
+visual snapshot at the physical bottom using the existing foreground recovery
+rule. This is a lifecycle transition, not a timer or a token-driven scroll.
+Do not release a snapshot while a reader anchor or recent manual gesture is
+active, or while the reader is above the bottom. No additional scroll writer
+is introduced. A genuine manual-reader snapshot still flushes at settlement.
+
+
+### Read-only saved conversation navigation (December 3, 2026)
+
+The read-only preview uses the same per-(project, session) viewport snapshots
+and shared one-shot restoration as edit mode. Restore a saved logical message
+anchor first, falling back to the saved numeric offset if the anchor is absent.
+Persisted history rows use stable Pi entry IDs (with content-kind prefixes),
+so their anchors survive an independent history load. Old snapshots and live
+rows without persisted IDs may still require numeric fallback. An unvisited
+populated conversation opens at the bottom; empty/error/loading views have no
+bottom control. The existing 120px visibility threshold applies to a reader-local
+bottom arrow, positioned 16px above the read-only status bar. Explicit bottom
+landings settle through real virtual-list geometry; wheel, pointer, or keyboard
+scrolling can cancel restoration. Preview scrolling and final navigation save
+only the preview's own session, never the still-mounted live transcript.
+The storage lifetime/size limits and incognito live-history policy are unchanged.

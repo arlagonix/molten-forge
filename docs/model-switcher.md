@@ -67,3 +67,7 @@ When changing this behavior, keep tests for:
 - Hovering a model moves the same highlight used by keyboard selection, but pointer hover must not auto-scroll the list.
 - `Enter` selects the highlighted model through the same silent `set_model` path as a pointer click.
 - `Escape` closes the picker without switching models.
+
+## Preferred thinking level
+
+Molten Forge remembers the last explicitly selected thinking level as a single application-wide UI preference (including `off`). The picker and a successful `/thinking` selection update it; automatic Pi state snapshots never replace it. On startup/reload, model selection, and the existing preferred-model restoration after session mutations, Pi is asked to apply that level only if its current `get_available_thinking_levels` includes it. Unsupported models retain their native effective level without erasing the preference. Returning to a compatible model restores the original choice. Pi's effective `thinkingLevel` remains authoritative for display. No session-file edits or provider-specific rules are needed.

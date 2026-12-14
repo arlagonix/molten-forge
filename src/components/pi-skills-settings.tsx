@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { BookOpen, FolderOpen, Maximize2, RefreshCw, Search, X } from "lucide-react";
@@ -11,11 +11,40 @@ import type { PiResources } from "./pi-resources-settings";
    left: search / skill rows / fixed actions; right: header / scrolling fields.
    Pi owns skills; this is intentionally read-only. */
 
+function SkillDescription({ description }: { description: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const [overflow, setOverflow] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const measure = () => {
+      const lineHeight = Number.parseFloat(getComputedStyle(node).lineHeight);
+      if (Number.isFinite(lineHeight)) {
+        const clipped = node.scrollHeight > 5 * lineHeight + 1;
+        setOverflow(clipped);
+        if (!clipped) setExpanded(false);
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    // The description can change after a skill reload, even at the same path.
+    return () => observer.disconnect();
+  }, [description, expanded]);
+  return <>
+    <div ref={ref} className={`pi-skill-description${expanded ? " is-expanded" : ""}`} aria-label="Skill description">{description || "No description available."}</div>
+    {overflow && <button type="button" className="pi-skill-text-button pi-skill-description-toggle" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? "Show less" : "Show more"}</button>}
+  </>;
+}
+
 function ReadOnlySkill({ skill }: { skill: ResourceRecord }) {
   const [content, setContent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [folderError, setFolderError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [tree, setTree] = useState<string | null>(null);
+  const [treeError, setTreeError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!expanded) return;
@@ -28,14 +57,22 @@ function ReadOnlySkill({ skill }: { skill: ResourceRecord }) {
     let cancelled = false;
     setContent(null);
     setError(null);
+    setTree(null);
+    setTreeError(null);
     if (!skill.path) {
       setError("No SKILL.md path is available for this skill.");
+      setTreeError("No skill folder available.");
       return;
     }
     void invoke<string>("read_pi_skill", { path: skill.path }).then((value) => {
       if (!cancelled) setContent(value);
     }).catch((reason: unknown) => {
       if (!cancelled) setError(String(reason));
+    });
+    void invoke<string>("read_pi_skill_tree", { path: skill.path }).then(value => {
+      if (!cancelled) setTree(value);
+    }).catch((reason: unknown) => {
+      if (!cancelled) setTreeError(String(reason));
     });
     return () => { cancelled = true; };
   }, [skill.path]);
@@ -59,7 +96,7 @@ function ReadOnlySkill({ skill }: { skill: ResourceRecord }) {
         <div className="pi-skill-detail-fields">
           <div className="pi-skill-field">
             <span className="pi-skill-field-label">Description</span>
-            <div className="pi-skill-readonly-field pi-skill-description" aria-label="Skill description">{skill.description || "No description available."}</div>
+            <SkillDescription key={skill.description} description={skill.description} />
           </div>
           <div className="pi-skill-field">
             <span className="pi-skill-field-label">Location</span>
@@ -75,6 +112,10 @@ function ReadOnlySkill({ skill }: { skill: ResourceRecord }) {
               {content !== null && <button type="button" className="pi-skill-text-button" onClick={() => setExpanded(true)}><Maximize2 size={15} /> View skill</button>}
             </div>
             <div className="pi-skill-editor-frame">{viewer}</div>
+          </div>
+          <div className="pi-skill-field">
+            <span className="pi-skill-field-label">Folder structure</span>
+            {tree === null ? <p className="pi-skill-preview-status" role={treeError ? "alert" : "status"}>{treeError ?? "Reading folder structure…"}</p> : <pre className="pi-skill-folder-tree" aria-label="Skill folder structure" tabIndex={0}>{tree}</pre>}
           </div>
         </div>
       </div>
@@ -168,7 +209,7 @@ export function PiSkillsSettings({ cwd, commands, onReloadSkills, reloadDisabled
         </footer>
         {folderError && <p className="pi-skills-footer-error" role="alert">{folderError}</p>}
       </aside>
-      {selected ? <ReadOnlySkill key={`${selected.scope}:${selected.path}`} skill={selected} /> : <section className="pi-skill-detail-pane"><header className="pi-skill-detail-header"><h2>Skills</h2></header><div className="pi-skill-detail-empty">{loading ? "Discovering skills…" : "Select a skill to inspect its contents."}</div></section>}
+      {selected ? <ReadOnlySkill key={`${selected.scope}:${selected.path}:${revision}`} skill={selected} /> : <section className="pi-skill-detail-pane"><header className="pi-skill-detail-header"><h2>Skills</h2></header><div className="pi-skill-detail-empty">{loading ? "Discovering skills…" : "Select a skill to inspect its contents."}</div></section>}
     </div>
   );
 }

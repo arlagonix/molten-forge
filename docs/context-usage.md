@@ -18,6 +18,7 @@ The header keeps the compact sequence:
 - `H` cache-hit percentage;
 - `used/limit` current context;
 - context percentage as a separate item at the same spacing as the other telemetry items.
+- total session cost in USD, **only** when Pi reports a finite, positive cost. Hide zero, missing, and invalid values rather than displaying `$0.00` for local/free models.
 
 Do not join `used/limit` and the percentage with a decorative separator. The flex gap already separates them visually.
 
@@ -28,7 +29,7 @@ The whole telemetry block is clickable and opens the shared context-usage popove
 The popover shows:
 
 1. Context summary: used / limit, progress bar, percent used, remaining tokens.
-2. Usage: Input, Cached, Cache hit, Output.
+2. Usage: Input, Cached, Cache hit, Output, Average speed (tok/s), and (if available) Cost in USD. Average speed is total output tokens divided by total inference seconds for distinct model requests in the current conversation with valid Pi `usage.output` and `durationMs`. It includes first-token latency but excludes tool execution and idle time, counts shared thinking/tool metadata only once, skips failed or missing metrics as in the individual request footer, and shows `—` when unavailable. Mixed models are included together. No separate persistence or timing is introduced.
 3. Current context: Used, Limit, Remaining, Used %.
 4. Context breakdown: System / instructions, Tool definitions, Messages. The native breakdown is an estimate and should carry a subdued `Estimated` label rather than a `~` prefix on every number.
 
@@ -59,3 +60,11 @@ The header telemetry trigger must keep max-content geometry while visible so key
 ## Compaction activity summary
 
 A successful compact runtime block shows the token reduction directly when Pi provides both values, for example `97.2k → 41.5k (−55.7k)`. Prefer authoritative `tokensBefore` / `estimatedTokensAfter` from the compaction event/result. If `tokensBefore` is absent, the last finite authoritative context usage captured when compaction starts may be used as the before-value. Never turn Pi's post-compaction `null` context usage into zero.
+
+### Expanded compaction summary
+
+Pi RPC does not stream compaction summary text. Keep the collapsed Compact activity preview as the token-reduction statistics (or current progress), and show Pi's full `result.summary` only when the user expands the `Compact` tool row. Restore it from the top-level `compaction.summary` in `get_entries` on session reopen; never fabricate it for older summaries that lack the text. Use the existing Markdown viewer and virtualize long summaries; do not place the full summary into the tool's short `toolOutput` label. The summary's own scroll viewport must be bounded by `min(480px, 55vh)` with `overscroll-behavior-y: contain`, even for a summary of 20k+ tokens. Treat summary text as display-only; it never changes Pi's context or the normal tool-result statistics.
+
+`Worked for …` duration statistics in the completed-work disclosure use regular 400 weight.
+
+Promote compact rounded token counts at the million boundary (`999.8K` in the detail panel becomes `1.0M` in the header, never `1000k`).

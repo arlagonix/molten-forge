@@ -19,7 +19,7 @@ describe("Compact / Full timeline wiring", () => {
 
   it("renders Full only at the live Pi activity frontier and animates back to Used on completion", () => {
     expect(app).toContain('activeSemiCompactActivity(turns, isStreaming)');
-    expect(app).toContain('activeSemiCompactGroupKey={turn.key === liveActivity?.turnKey ? liveActivity.groupKey : null}');
+    expect(app).toContain('activeSemiCompactGroupKey={unsettled && turn.key === liveActivity?.turnKey ? liveActivity.groupKey : null}');
     expect(app).toContain('active={group.key === activeSemiCompactGroupKey}');
     expect(app).toContain('<MemoFullActivityEpisode items={items} />');
     expect(app).toContain('<MemoCompactRuntimeTranscriptGroup items={items} blocks={blocks} />');
@@ -37,13 +37,28 @@ describe("Compact / Full timeline wiring", () => {
     expect(app).toContain('case "agent_settled"');
     expect(app).toContain('setActiveRunFirstUserId(null)');
     expect(app).toContain('completedWorkDisclosure(');
-    expect(app).toContain('suppressCompletedWork={isUnsettledWorkTurn(');
+    expect(app).toContain('suppressCompletedWork={unsettled || earlierRunSegment}');
     expect(app).toContain('className="compact-tool-summary completed-work-summary"');
     expect(app).toContain('aria-expanded={expanded}');
     expect(app).toContain('<MemoAgentItems items={earlier} activeSemiCompactGroupKey={null} />');
     expect(app).toContain('items={completedWork!.visible}');
     expect(css).toContain('.completed-work-disclosure');
     expect(css).toContain('.completed-work-details');
+  });
+
+  it("animates only automatic Completed Work folding using transform-free grid tracks", () => {
+    expect(app).toContain("shouldAnimateCompletedWork(wasUnsettledRef.current, suppressCompletedWork, foldWork)");
+    expect(app).toContain("animateOnSettle={animateCompletedWork && !keepWorkOpen}");
+    expect(app).toContain("defaultExpanded={keepWorkOpen}");
+    expect(app).toContain("const expanded = manualExpanded ?? defaultExpanded;");
+    expect(app).toContain('autoCollapsePhase !== "entering"');
+    expect(app).toContain('autoCollapsePhase !== "closing"');
+    expect(app).toContain("setAutoCollapsePhase(null);");
+    expect(app).toContain('<MemoAgentItems items={earlier} activeSemiCompactGroupKey={null} />');
+    expect(css).toContain('.completed-work-reveal.is-entering');
+    expect(css).toContain('.completed-work-reveal.is-manually-expanded { transition: none; }');
+    expect(css).toMatch(/\.completed-work-reveal\s*\{[^}]*grid-template-rows:\s*0fr;[^}]*transition:\s*grid-template-rows 280ms/s);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.completed-work-reveal\s*\{ transition: none; \}/);
   });
 
   it("uses a chevron (not fullscreen) when hovering Bash and other tool headers", () => {
@@ -60,7 +75,7 @@ describe("Compact / Full timeline wiring", () => {
     expect(start).toBeGreaterThanOrEqual(0);
     expect(end).toBeGreaterThan(start);
     const disclosure = app.slice(start, end);
-    expect(disclosure).toContain("<ChevronIcon expanded={expanded} />");
+    expect(disclosure).toContain('<ChevronIcon expanded={expanded || autoCollapsePhase === "entering"} />');
     expect(disclosure).not.toContain("HoverSwapActivityIcon");
     expect(disclosure).not.toContain("icon={Wrench}");
   });
@@ -80,7 +95,8 @@ describe("Compact / Full timeline wiring", () => {
   it("retains virtualization and manual reader anchor when toggling density", () => {
     expect(app).toContain('measuredHeightsRef.current.clear()');
     expect(app).toContain('virtualizer.measure()');
-    expect(app).toContain('directDomUpdatesMode: "position"');
+    expect(app).toContain('flowSpacing.before[visibleIndex]');
+    expect(app).not.toContain('style={{ top: virtualItem.start - scrollMargin }}');
     expect(app).toContain('preserveChatViewportThroughSettingsChange');
   });
 
@@ -104,6 +120,20 @@ describe("Compact / Full timeline wiring", () => {
     expect(css).toMatch(/\.compact-activity-block\s*\{[^}]*border:\s*1px solid/s);
   });
 
+  it("shows Thinking counts without a failed badge on collapsed tool disclosures", () => {
+    const start = app.indexOf("function CompactRuntimeTranscriptGroup(");
+    const end = app.indexOf("const MemoCompactRuntimeTranscriptGroup", start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const disclosure = app.slice(start, end);
+    expect(disclosure).toContain("summarizeCompactActivity(items)");
+    expect(disclosure).toContain("{summary.label}");
+    expect(disclosure).not.toContain('compact-tool-failures');
+    expect(disclosure).not.toMatch(/summary\.errors[^\n]*failed/);
+    // Expanded details must still display each actual tool's error state.
+    expect(disclosure).toContain('<MemoToolTranscript item={item} compact />');
+  });
+
   it("swaps the summary icon with the chevron on hover or keyboard focus", () => {
     expect(app).toContain('hoverIcon={expanded ? ChevronDown : ChevronRight}');
     expect(app).toContain('<HoverSwapActivityIcon');
@@ -112,4 +142,25 @@ describe("Compact / Full timeline wiring", () => {
     expect(app).not.toContain('size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />');
   });
 
+});
+
+
+describe("folded work footer and external message separation", () => {
+  it("keeps the footer beside the disclosure even when its source prose is hidden", () => {
+    const disclosure = app.slice(app.indexOf("function CompletedWorkDisclosure("), app.indexOf("const MemoCompletedWorkDisclosure"));
+    expect(disclosure).toContain('footer && <div className="work-inline-metadata">');
+    expect(disclosure).toContain('durationMs={footer.durationMs}');
+    expect(app).toContain('footer={workFooter}');
+    expect(app).toContain('!completedWork.visible.some(item => item.id === lastAssistantId)');
+    expect(css).toContain('.completed-work-header:is(:hover, :focus-within) .work-inline-metadata > .message-metadata');
+    expect(css).toMatch(/\.completed-work-header\s*\{[^}]*display: flex/);
+    expect(app).not.toContain('metadata-only-assistant');
+  });
+  it("uses ordinary activity spacing for compact extension rows", () => {
+    expect(css).not.toContain('> :not(.extension-message) + .message.extension-message');
+    expect(css).not.toContain('> .message.extension-message + :not(.extension-message)');
+    expect(app).toContain('className="tool extension-activity"');
+    expect(app).toContain('paddingTop: transcriptTurnGap(turns, virtualItem.index)');
+    expect(app).toContain('estimateTranscriptTurnHeight(turn) + transcriptTurnGap(turnsRef.current, index)');
+  });
 });

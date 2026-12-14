@@ -12,7 +12,7 @@ describe("OpenCode-inspired polish", () => {
     expect(css).toContain(".project-session-heading:hover { background: var(--hover);");
   });
   it("uses the same typography for Steer and the model trigger", () => {
-    expect(css).toMatch(/\.composer-delivery-trigger,[\s\S]*?\.composer-model\.model-switcher-trigger,[\s\S]*?font-size: 12px;[\s\S]*?font-weight: 400;/);
+    expect(css).toMatch(/\.composer-delivery-trigger,[\s\S]*?\.composer-model\.model-switcher-trigger,[\s\S]*?font-size: 14px;[\s\S]*?font-weight: 400;/);
   });
   it("clips the Working/Composing highlight to text without a WebView2 gradient layer", () => {
     const statusStart = css.indexOf("/* Animate a clipped text-only highlight");
@@ -35,7 +35,7 @@ describe("OpenCode-inspired polish", () => {
     expect(css).toContain(".message:focus-within .message-metadata {");
     expect(css).toContain("@media (hover: none)");
     expect(app).toContain('className="message-metadata-separator" aria-hidden="true">·</span>');
-    expect(app).toContain("modelName && readableDate &&");
+    expect(app).toContain("(modelName || tokenSpeed) && readableDate &&");
   });
   it("resets Copy feedback to the original icon after 1.5s and clears its timer", () => {
     const metadata = app.slice(app.indexOf("function MessageMetadata("), app.indexOf("function Transcript(", app.indexOf("function MessageMetadata(")));
@@ -48,6 +48,14 @@ describe("OpenCode-inspired polish", () => {
   it("exposes actual Pi-backed Fork and local Copy without pretending to have rewind", () => {
     expect(session).toContain("__mfEntryId: entry.id");
     expect(app).toContain('type: "fork", entryId');
+    expect(app).toContain('type: "prompt", message: `/${ASSISTANT_FORK_COMMAND} ${entryId}`');
+    expect(app).toContain('item.kind === "assistant" && Boolean(item.text.trim()) && actions?.canForkAssistant');
+    expect(app).toContain('"Fork after this response"');
+    expect(app).toContain('assistant ? forkFromAssistant(item) : forkSession(item)');
+    expect(app).toContain('item.kind === "user" && Boolean(item.entryId || item.piUserForkIdentity)');
+    expect(app).toContain("userForkEntryId(history.records, target.piUserForkIdentity)");
+    expect(app).toContain('entryId: typeof message.__mfEntryId === "string" ? message.__mfEntryId : undefined');
+    expect(app).toContain('assistantForkEntryId(history.records, item)');
     expect(app).toContain("navigator.clipboard.writeText(item.text)");
     expect(app).toContain("<MessageMetadata item={item}");
     expect(app).not.toContain('type: "rewind"');
@@ -55,11 +63,22 @@ describe("OpenCode-inspired polish", () => {
 });
 
 describe("single final assistant metadata row", () => {
-  it("reserves metadata space only under the last assistant text of a completed turn", () => {
-    expect(app).toContain('const lastAssistantId = !suppressAssistantMetadata ? finalAssistantMessage(turn)?.id : undefined;');
+  it("renders one metadata row for the final Pi request even without text", () => {
+    expect(app).toContain('const requestMetadata = !suppressAssistantMetadata && !suppressCompletedWork ? finalRequestMetadata(turn) : undefined;');
     expect(app).toContain('showAssistantMetadata={group.item.id === lastAssistantId}');
-    expect(app).toContain('showAssistantMetadata && <MessageMetadata item={item} durationMs={assistantDurationMs} />');
-    expect(app).toContain('suppressAssistantMetadata={isStreaming && virtualItem.index === turns.length - 1}');
+    expect(app).toMatch(/showAssistantMetadata\s*(?:&&|\?)\s*<MessageMetadata\s+item=\{item\}\s+durationMs=\{assistantDurationMs\}\s*\/>/);
+    expect(app).toContain('className="work-inline-metadata"');
+    expect(app).toContain('if (text || abortTerminal) push({');
+    expect(app).toContain('suppressAssistantMetadata={unsettled}');
+  });
+
+  it("exposes earlier steer request metrics without folding the segment or duplicating actions", () => {
+    expect(app).toContain("earlierRunSegment ? earlierSegmentRequestMetadata(turn) : undefined");
+    expect(app).toContain("suppressCompletedWork={unsettled || earlierRunSegment}");
+    expect(app).toMatch(/segmentMetadata && <div className="segment-request-metadata">[\s\S]*?<MessageMetadata[^>]*requestOnly/);
+    expect(app).toContain('const duration = requestOnly ? ""');
+    expect(app).toContain('!requestOnly && item.kind === "assistant" && item.id === regenerateTargetId');
+    expect(app).toContain('Pi output tokens for this model request');
   });
 
   it("reads persisted Pi model duration from both history and live message_end", () => {
@@ -69,7 +88,7 @@ describe("single final assistant metadata row", () => {
   });
 
   it("measures Pi's settled generation duration, including tool calls, instead of every intermediate message", () => {
-    expect(app).toContain('agentRunStartedAtRef.current = performance.now()');
+    expect(app).toContain('agentRunStartedAtRef.current = preserveAgentRunStart(agentRunStartedAtRef.current, performance.now())');
     expect(app).toContain('withFinalAssistantDuration(current, durationMs)');
     expect(app).toContain('title="Pi response time, including tool calls"');
     expect(app).toContain('turnResponseDurationMs(turn)');

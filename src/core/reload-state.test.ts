@@ -51,3 +51,33 @@ describe("Ctrl+R state recovery", () => {
     expect(readReloadViewport(s)).toBeNull();
   });
 });
+
+describe("per-conversation reader anchor recovery", () => {
+  it("keeps independent positions for two conversations in one project", async () => {
+    const { persistSessionViewport, readSessionViewport } = await import("./reload-state");
+    const s = storage();
+    persistSessionViewport(s, { cwd: "/repo", session: "one", scrollTop: 3750, atBottom: false,
+      anchor: { messageId: "msg-7", elementPath: [0, 2], viewportOffset: 9 } });
+    persistSessionViewport(s, { cwd: "/repo", session: "two", scrollTop: 810, atBottom: true });
+    expect(readSessionViewport(s, "/repo", "one")).toMatchObject({
+      scrollTop: 3750, atBottom: false,
+      anchor: { messageId: "msg-7", elementPath: [0, 2], viewportOffset: 9 },
+    });
+    expect(readSessionViewport(s, "/repo", "two")).toMatchObject({ scrollTop: 810, atBottom: true });
+    expect(readSessionViewport(s, "/other", "one")).toBeNull();
+  });
+
+  it("recovers the anchor on reload and rejects corrupt session-map entries", async () => {
+    const { SESSION_VIEWPORTS_KEY, persistSessionViewport, readSessionViewport } = await import("./reload-state");
+    const s = storage();
+    persistReloadViewport(s, { cwd: "/repo", session: "one", scrollTop: 5000, atBottom: false,
+      anchor: { messageId: "abc", elementPath: [2], viewportOffset: -24 } });
+    expect(readReloadViewport(s)?.anchor).toEqual({ messageId: "abc", elementPath: [2], viewportOffset: -24 });
+    persistSessionViewport(s, { cwd: "/repo", session: "one", scrollTop: 5000, atBottom: false });
+    s.data.set(SESSION_VIEWPORTS_KEY, JSON.stringify({ bad: {
+      cwd: "/repo", session: "one", scrollTop: 5, atBottom: false,
+      savedAt: Date.now(), anchor: { messageId: "m", elementPath: [-1], viewportOffset: 0 },
+    } }));
+    expect(readSessionViewport(s, "/repo", "one")).toBeNull();
+  });
+});

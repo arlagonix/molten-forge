@@ -5,6 +5,8 @@ Molten Forge is a Tauri desktop interface for the separately installed Pi coding
 ## Getting started and releases
 
 - [Project overview and build instructions](../README.md)
+- [Version 2.2.0 release notes](releases/v2.2.0.md)
+- [Version 2.1.1 release notes](releases/v2.1.1.md)
 - [Version 2.0.0 release notes](releases/v2.0.0.md)
 - [Release procedure and notes style](releasing.md)
 - [Historical changelog](../CHANGELOG.md)
@@ -17,6 +19,8 @@ Molten Forge is a Tauri desktop interface for the separately installed Pi coding
 - [Model switcher](model-switcher.md)
 - [Attachments](attachments.md)
 - [Context usage](context-usage.md)
+- [Human-readable tool descriptions](tool-descriptions.md)
+- [Optional text to speech](text-to-speech.md)
 
 ## Interface and rendering
 

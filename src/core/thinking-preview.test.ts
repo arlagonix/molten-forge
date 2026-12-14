@@ -5,6 +5,7 @@ import {
   cleanThinkingPreviewLine,
   displayedThinkingPreview,
   firstThinkingPreviewLine,
+  leadingThinkingPreview,
   lastThinkingPreviewLine,
   nextSampledThinkingLine,
   rollingThinkingPreview,
@@ -69,16 +70,23 @@ describe("thinking preview edge cases", () => {
     expect(cleanThinkingPreviewLine("- Is this correct? yes.")).toBe("Is this correct? yes.");
   });
 
-  it("returns the first completed row even when the last streamed row is newer", () => {
+  it("returns the flattened beginning even when the last streamed row is newer", () => {
     const content = "Plan the change\nInspect files\nRun tests";
     expect(displayedThinkingPreview({
       running: false,
-      firstLine: firstThinkingPreviewLine(content),
+      firstLine: leadingThinkingPreview(content),
       sampledLastLine: lastThinkingPreviewLine(content),
-    })).toBe("Plan the change");
+    })).toBe("Plan the change Inspect files Run tests");
   });
 
   it("allows an empty completed preview when thinking never produced useful prose", () => {
     expect(displayedThinkingPreview({ running: false, firstLine: "", sampledLastLine: "Transient" })).toBe("");
   });
+});
+
+it("flattens completed thinking and preserves the rolling live preview", () => {
+  expect(leadingThinkingPreview("**Plan**\r\n- Inspect files\nRun tests")).toBe("Plan Inspect files Run tests");
+  expect(leadingThinkingPreview("First\nSecond", 8)).toBe("First S…");
+  expect(rollingThinkingPreview("First\nSecond", 8)).toBe("· Second");
+  expect(leadingThinkingPreview("***\n```", 8)).toBe("");
 });

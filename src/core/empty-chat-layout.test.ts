@@ -14,7 +14,7 @@ describe("empty chat layout regression", () => {
   });
 
   it("uses Pi's compact startup copy instead of the old welcome card", () => {
-    expect(app).toContain("<PiStartupWelcome piVersion={piVersion} commands={commands} />");
+    expect(app).toContain("<PiStartupWelcome piVersion={piVersion} commands={commands} release={piRelease} />");
     expect(app).not.toContain("Start a conversation");
     expect(startup).toContain("escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more");
     expect(startup).toContain("Press ctrl+o to show full startup help and loaded resources.");
@@ -37,6 +37,6 @@ describe("empty chat layout regression", () => {
   });
 
   it("remounts the transcript scroll element when the active session changes", () => {
-    expect(app).toContain('key={activeSessionPath ?? "__new-session__"}');
+    expect(app).toMatch(/key=\{activeSessionPath\s*\?\?\s*\(incognito\s*\?\s*"__incognito__"\s*:\s*"__new-session__"\)\}/);
   });
 });

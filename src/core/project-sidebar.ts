@@ -45,8 +45,8 @@ export function nextVisibleCount(current: number, total: number, direction: "mor
     : Math.max(batchSize, normalized - batchSize);
 }
 
-export function nextVisibleSessionCount(current: number, total: number, direction: "more" | "less"): number {
-  return nextVisibleCount(current, total, direction, SESSION_BATCH_SIZE);
+export function nextVisibleSessionCount(current: number, total: number, direction: "more" | "less" | "reset"): number {
+  return direction === "reset" ? SESSION_BATCH_SIZE : nextVisibleCount(current, total, direction, SESSION_BATCH_SIZE);
 }
 
 export function nextVisibleProjectCount(current: number, total: number, direction: "more" | "less"): number {

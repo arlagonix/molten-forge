@@ -1,3 +1,4 @@
+import { FolderIcon } from "./components/folder-icon";
 import {
   ChangeEvent,
   CSSProperties,
@@ -23,33 +24,59 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
+import { useTaskbarProgress } from "./components/use-taskbar-progress";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowUp, BookOpen, Brain, Check, ChevronDown, ChevronRight, FilePenLine, FilePlus2, Image as ImageIcon, Loader2, Copy, GitFork, Menu, Paperclip, Plus, Settings, Square, Terminal, Wrench, X } from "lucide-react";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import { includeTranscriptTail, markdownFlowSpacing, shouldRenderAllTurns, stableTranscriptRowHeight, transcriptFlowSpacing, transcriptTurnGap, renderableTranscriptTurns } from "./core/transcript-flow";
+import { ArrowUp, BookOpen, Brain, Check, CircleAlert, ChevronDown, ChevronLeft, ChevronRight, FilePenLine, FilePlus2, Image as ImageIcon, Loader2, Copy, GitFork, Menu, Paperclip, Plus, Puzzle, Settings, Square, Terminal, Wrench, X, RefreshCw } from "lucide-react";
+import { SpeechHeaderActions, SpeechMessageAction } from "./modules/tts/ui";
+import { speechModule, speechPlayer } from "./modules/tts/store";
+import { finalSpeechCandidate, intermediateSpeechCandidate, type SpeechCandidate } from "./modules/tts/core";
+import { ConversationSearch } from "./components/conversation-search";
+import { searchConversation, nextConversationMatch } from "./core/conversation-search";
+import { latestRegenerationPrompt, latestRegenerationTarget } from "./core/regenerate";
+import { sessionBranchNavigation, sessionPathKey, type SessionBranchNavigation } from "./core/session-tree";
+import { streamingToolIdentity, reconcileStreamingToolId, upsertStreamingToolInput, streamingToolInputText } from "./core/streaming-tool-identity";
+import { useRetryCountdownLabel } from "./components/retry-countdown";
+import { retryErrorPreview } from "./core/retry-error-preview";
+import { retryDeadlineMs, type RetryCountdown } from "./core/retry-countdown";
 import { MarkdownRenderer } from "./components/markdown-renderer";
-import { AttachmentChip } from "./components/attachment-chip";
+import { AttachmentChip, InlineMessageImage } from "./components/attachment-chip";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_WEBVIEW_ATTACHMENT_BYTES, composeAttachmentPrompt, parseAttachmentPrompt, supportsImageInput, uint8ToBase64, type ManagedAttachment } from "./core/attachments";
 import { ModelSwitcher } from "./components/model-switcher";
 import { MessageQueue } from "./components/message-queue";
 import { QueueModeSelect } from "./components/queue-mode-select";
-import { composerFadeInset, composerOverlayClearance, createPiUserMessageDelivery, normalizePiQueue, sendBehavior, textareaHeightLimit, type PiQueue, type QueueDelivery } from "./core/message-queue";
+import { ThinkingLevelSelect } from "./components/thinking-level-select";
+import { parseThinkingLevels, readPreferredThinking, writePreferredThinking, restoreThinkingPreference } from "./core/thinking-levels";
+import { createPiUserMessageDelivery, normalizePiQueue, sendBehavior, resizeComposerTextarea, type PiQueue, type QueueDelivery } from "./core/message-queue";
 import { ContextUsagePopover, type ContextUsageDetails } from "./components/context-usage-popover";
 import { ProjectSessionSidebar } from "./components/project-session-sidebar";
-import { clearReloadViewport, persistReloadDraft, persistReloadViewport, readReloadViewport, reloadViewportApplies, takeReloadDraft, type ReloadViewport } from "./core/reload-state";
-import { type ProjectSummary, projectKeyForSidebar } from "./core/project-sidebar";
+import { SessionHeaderName } from "./components/session-header-name";
+import { clearReloadViewport, persistReloadDraft, persistReloadViewport, persistSessionViewport, readReloadViewport, readSessionViewport, reloadViewportApplies, takeReloadDraft, type ReloadViewport } from "./core/reload-state";
+import { captureTranscriptViewportAnchor, restoreTranscriptViewport } from "./core/transcript-viewport";
+import { type ProjectSummary, projectKeyForSidebar, sortSessionsByActivity } from "./core/project-sidebar";
 import { readLastProjectSessions, rememberLastProjectSession, writeLastProjectSessions } from "./core/project-history";
 import { executeProjectSwitch } from "./core/project-switch-lifecycle";
+import { conversationNavigation, isRuntimeSession, pendingRuntimeTitle } from "./core/background-session-browser";
 import { requestFullHistory } from "./core/pi-history-rpc";
 import { createPiDeltaCoalescer } from "./core/pi-delta-coalescer";
 import { ToolDiffViewer, ToolWriteContentViewer } from "./components/tool-diff-viewer";
 import { ToolOutputContent } from "./components/tool-text-viewer";
+import { extensionOutputJson } from "./core/extension-output";
 import { LoadingScreen } from "./components/loading-screen";
+import { AnimatedWallpaper } from "./components/animated-wallpaper";
+import { validateBackgroundMedia } from "./core/background-media";
 import { PiStartupWelcome } from "./components/pi-startup-welcome";
+import { PI_RELEASE_STATUS_KEY, parsePiReleaseStatus, type PiRelease } from "./core/pi-startup";
+import { hasSystemPromptCommand, SystemPromptRequests } from "./core/pi-system-prompt";
 import { SettingsView, type SettingsSection } from "./components/settings-view";
-import { activeSemiCompactActivity, groupCompactActivityGroups, readTimelineMode, completedWorkDisclosure, firstUnsettledTurnIndex, isUnsettledWorkTurn, summarizeCompactActivity, type TimelineMode } from "./core/timeline-detail";
-import { shouldNotifyForSettledRun } from "./core/response-notifications";
+import { activeSemiCompactActivity, groupCompactActivityGroups, readTimelineMode, completedWorkDisclosure, keepInterruptedWorkOpen, firstUnsettledTurnIndex, isUnsettledWorkTurn, isLiveActivityTurn, lastTurnIndexByRun, shouldAnimateCompletedWork, summarizeCompactActivity, type TimelineMode } from "./core/timeline-detail";
+import { isCompletionForeground, requestBackgroundCompletionAttention, shouldNotifyForSettledRun, shouldPlayCompletionSound } from "./core/response-notifications";
+import { playCompletionSound, playBrowserCompletionSound } from "./core/completion-sound";
 import { WindowControls } from "./components/window-controls";
+import { ExtensionPromptPanel } from "./components/extension-prompt-panel";
+import { ExtensionPromptQueue, parseExtensionPrompt, type ExtensionPrompt, type ExtensionPromptAnswer } from "./core/extension-prompts";
 import { HoverMarqueeText } from "./components/hover-marquee-text";
 import {
   FORCED_SCROLL_SETTLE_FRAMES,
@@ -58,36 +85,56 @@ import {
   STICKY_SCROLL_SETTLE_FRAMES,
   TOUCH_SCROLL_INPUT_MS,
   chatDistanceFromBottom,
+  chatHasScrollableContent,
   historyLandingPosition,
+  liveTranscriptForegroundAction,
   keyboardActivatesReaderLayoutInteraction,
   keyboardMarksManualScroll,
   keyboardStopsAutoFollow,
   nextStickyScrollTop,
+  nestedScrollerCanConsumeWheel,
   pointerMarksManualScroll,
   readerScrollTopForAnchor,
+  shouldResumeAutoFollow,
   shouldResumeAutoFollowFromManualScroll,
+  shouldKeepLiveFollowOnActivityInteraction,
   shouldShowScrollToBottomButton,
   stickyScrollReachedTarget,
   stickyScrollTarget,
+  targetAfterComposerResize,
 } from "./core/chat-autoscroll";
 import {
   THINKING_PREVIEW_INTERVAL_MS,
   displayedThinkingPreview,
-  firstThinkingPreviewLine,
+  leadingThinkingPreview,
   lastThinkingPreviewLine,
   nextSampledThinkingLine,
   rollingThinkingPreview,
 } from "./core/thinking-preview";
 import {
-  firstActivityPreviewLine,
+  leadingActivityPreview,
   rollingActivityPreview,
 } from "./core/activity-preview";
 import backgroundMountainsDark from "./assets/background-mountains-dark.jpg";
 import {
   backgroundImageAcceptValue,
+  backgroundMediaKind,
+  backgroundMediaBlob,
+  readBackgroundPlaybackSettings,
+  DEFAULT_BACKGROUND_PLAYBACK_SETTINGS,
+  writeBackgroundPlaybackSettings,
+  backgroundSizing,
+  backgroundPosition,
+  type BackgroundHorizontalAlignment,
+  type BackgroundVerticalAlignment,
+  type BackgroundFit,
+  type BackgroundMediaKind,
+  type BackgroundPlaybackSpeed,
   isSupportedBackgroundImage,
   readAppearanceSettings,
   readWallpaperOverlayPercent,
+  readSurfaceBlur,
+  writeSurfaceBlur,
   WALLPAPER_OVERLAY_STORAGE_KEY,
   DEFAULT_WALLPAPER_OVERLAY_PERCENT,
   resolveThemePreference,
@@ -117,17 +164,36 @@ import {
   runtimeStateAfterInterrupt,
   unmatchedToolCallIds,
 } from "./core/interruption-lifecycle";
-import { extensionUiBlocksAgent, normalizeExtensionWidget, piRuntimeSnapshot } from "./core/pi-rpc-lifecycle";
+import { applyExtensionStatus, applyExtensionWidget, extensionUiPlainText, normalizeExtensionWidget, piRuntimeSnapshot, visibleExtensionMessage, type ExtensionWidget } from "./core/pi-rpc-lifecycle";
+import { deleteIdleSession } from "./core/session-deletion";
 import { contextEstimateAfterCompaction, resolveContextUsage } from "./core/context-usage";
+import { compactionSummaryText } from "./core/compaction-summary";
+import { validSessionCost } from "./core/session-cost";
 import { chatContentGeometry, chatResizeMarkerY } from "./core/chat-content-geometry";
 import {
   readAppFontFamily,
   writeAppFontFamily,
+  readAppLetterSpacing,
+  writeAppLetterSpacing,
+  DEFAULT_APP_LETTER_SPACING,
+  normalizeLetterSpacing,
+  type AppLetterSpacing,
+  readAppFontSizes,
+  writeAppFontSizes,
+  DEFAULT_APP_FONT_SIZES,
+  normalizeFontSize,
+  type AppFontSizes,
+  DEFAULT_UI_SCALE,
+  readUiScale,
+  writeUiScale,
+  normalizeUiScale,
   type AppFontFamily,
 } from "./core/ui-preferences";
 import { diffSummary, previewEditDiff, toolDiffFromResult, writeContentFromArgs } from "./core/tool-diff";
-import { historyRecordsFromSessionEntries } from "./core/session-history";
+import { assistantForkEntryId, historyRecordsFromSessionEntries, historyTranscriptItemId, piUserForkIdentity, userForkEntryId } from "./core/session-history";
+import { assistantTokensPerSecond, averageConversationTps, formatAssistantTps } from "./core/message-throughput";
 import { extractToolResultText } from "./core/tool-text";
+import { displayedToolDescription, preserveToolDescriptionArgs } from "./core/tool-description";
 import {
   compactionResultSummary,
   fileMutationToolSummary,
@@ -154,11 +220,16 @@ import {
   COMMAND_SOURCE_ORDER,
   TUI_ONLY,
   buildTranscriptTurns,
-  finalAssistantMessage,
+  isRenderableTranscriptItem,
+  finalRequestMetadata,
+  earlierSegmentRequestMetadata,
+  directShellRequestId,
   turnResponseDurationMs,
   validPiModelDurationMs,
   formatResponseDuration,
   withFinalAssistantDuration,
+  withAgentRunDuration,
+  preserveAgentRunStart,
   commandSourceLabel,
   commandSourceRank,
   estimateTranscriptTurnHeight,
@@ -191,6 +262,7 @@ type PiModel = ModelOption;
 
 type SessionInfo = {
   path: string;
+  parentSessionPath?: string | null;
   id: string;
   name?: string | null;
   firstMessage?: string | null;
@@ -199,8 +271,11 @@ type SessionInfo = {
   modifiedAt: number;
 };
 
+type BrowsedConversation = { cwd: string; session: SessionInfo | null; sessions: SessionInfo[] | null; loading: boolean; error: string | null };
+
 type SessionStats = {
   sessionFile?: string;
+  cost?: number;
   userMessages?: number;
   assistantMessages?: number;
   toolCalls?: number;
@@ -226,23 +301,7 @@ type ContextBreakdown = {
   approximate: boolean;
 };
 
-type GenerationStatus = string;
-
-type ExtensionDialog = {
-  id: string;
-  method: "select" | "confirm" | "input" | "editor";
-  title?: string;
-  message?: string;
-  options?: string[];
-  placeholder?: string;
-  prefill?: string;
-};
-
-type ExtensionWidget = {
-  key: string;
-  placement: "aboveEditor" | "belowEditor";
-  lines: string[];
-};
+type GenerationStatus = string | RetryCountdown;
 
 type ExtensionNotice = {
   id: string;
@@ -262,9 +321,11 @@ const SIDEBAR_WIDTH_STORAGE_KEY = "molten-forge-pi-sidebar-width";
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "molten-forge-pi-sidebar-collapsed";
 const LAST_WORKING_DIRECTORY_STORAGE_KEY = "molten-forge-pi-last-working-directory";
 const AUTO_EXPAND_THINKING_STORAGE_KEY = "molten-forge-pi-auto-expand-thinking";
+const TOOL_DESCRIPTIONS_STORAGE_KEY = "molten-forge-pi-tool-descriptions";
 const AUTO_EXPAND_TOOLS_STORAGE_KEY = "molten-forge-pi-auto-expand-tools";
 const TIMELINE_MODE_STORAGE_KEY = "molten-forge-pi-timeline-mode";
 const BACKGROUND_COMPLETION_NOTIFICATION_KEY = "molten-forge-pi-notify-when-response-completes";
+const BACKGROUND_COMPLETION_SOUND_KEY = "molten-forge-pi-sound-when-response-completes";
 /* MF appearance surfaces: phase 2 */
 function getInitialWallpaperOverlayPercent() {
   try {
@@ -287,7 +348,7 @@ const DEFAULT_BACKGROUND_IMAGE_URLS: Record<BackgroundTheme, string> = {
   dark: backgroundMountainsDark,
 };
 
-type CustomBackgroundView = { name: string; url: string };
+type CustomBackgroundView = { name: string; url: string; kind: BackgroundMediaKind };
 type CustomBackgroundViews = Partial<Record<BackgroundTheme, CustomBackgroundView>>;
 
 function getInitialAppearanceSettings() {
@@ -296,6 +357,11 @@ function getInitialAppearanceSettings() {
   } catch {
     return { theme: "system" as ThemePreference, backgroundImagesEnabled: true };
   }
+}
+
+function getInitialBackgroundPlaybackSettings() {
+  try { return readBackgroundPlaybackSettings(window.localStorage); }
+  catch { return { ...DEFAULT_BACKGROUND_PLAYBACK_SETTINGS }; }
 }
 
 function getSystemPrefersDark() {
@@ -307,7 +373,7 @@ function getInitialAppFontFamily(): AppFontFamily {
   try {
     return readAppFontFamily(window.localStorage);
   } catch {
-    return "sans";
+    return "mono";
   }
 }
 
@@ -391,16 +457,31 @@ type ActivityDisplaySettings = {
   timelineMode: TimelineMode;
   autoExpandThinking: boolean;
   autoExpandTools: boolean;
+  preferToolDescriptions: boolean;
 };
 
 const ActivityDisplaySettingsContext = createContext<ActivityDisplaySettings>({
   timelineMode: "compact",
   autoExpandThinking: true,
   autoExpandTools: true,
+  preferToolDescriptions: false,
 });
 
 const WorkingDirectoryContext = createContext("");
-const MessageActionsContext = createContext<{ canFork: boolean; onFork: (entryId: string) => void } | null>(null);
+const SearchTargetContext = createContext<string | null>(null);
+const RegenerateTargetContext = createContext<string | null>(null);
+const ASSISTANT_FORK_COMMAND = "mf-fork-at";
+const TREE_NAVIGATION_COMMAND = "mf-tree-at";
+const MessageActionsContext = createContext<{
+  canFork: boolean;
+  incognito?: boolean;
+  canForkAssistant: boolean;
+  onFork: (item: TranscriptItem) => void;
+  canRegenerate: boolean;
+  onRegenerate: () => void;
+  branchNavigation: SessionBranchNavigation | null;
+  onNavigateBranch: (entryId: string) => void;
+} | null>(null);
 
 
 function uid(prefix = "item") {
@@ -449,39 +530,40 @@ function truncate(value: string, max = 58) {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
-function formatRetryDelay(delayMs: number) {
-  if (!Number.isFinite(delayMs) || delayMs <= 0) return "";
-  if (delayMs < 1000) return `${Math.round(delayMs)} ms`;
-  const seconds = delayMs / 1000;
-  return `${Number.isInteger(seconds) ? seconds.toFixed(0) : seconds.toFixed(1)}s`;
-}
-
-function formatHeaderTokens(value: number | undefined) {
-  if (value === undefined || !Number.isFinite(value)) return "0";
-  const safe = Math.max(0, value);
-  if (safe >= 1_000_000) return `${(safe / 1_000_000).toFixed(safe >= 10_000_000 ? 0 : 1)}M`;
-  if (safe >= 1_000) return `${(safe / 1_000).toFixed(safe >= 100_000 ? 0 : 1)}k`;
-  return `${Math.round(safe)}`;
-}
-
 function sessionTitle(session: SessionInfo) {
   return session.name?.trim() || truncate(session.firstMessage ?? "") || "New session";
 }
 
 function historyToTranscript(messages: any[]): TranscriptItem[] {
-  const result: TranscriptItem[] = [];
+  let result: TranscriptItem[] = [];
   const toolsByCallId = new Map<string, number>();
+  let runId: string | null | undefined;
+  let runStartedAt: number | undefined;
+  const push = (item: TranscriptItem) => result.push(item.kind === "user" || item.runId !== undefined || runId === undefined ? item : { ...item, runId });
 
   for (let messageIndex = 0; messageIndex < messages.length; messageIndex += 1) {
     const message = messages[messageIndex];
     if (!message || typeof message !== "object") continue;
 
+    if (message.role === "__moltenForgeAgentRun") {
+      if (message.phase === "start") {
+        runId = message.id;
+        runStartedAt = message.timestamp;
+      } else if (message.phase === "settled" && runId === message.id) {
+        if (typeof runId === "string" && runStartedAt !== undefined) {
+          result = withAgentRunDuration(result, runId, Math.max(0, message.timestamp - runStartedAt));
+        }
+        runId = null;
+        runStartedAt = undefined;
+      }
+      continue;
+    }
     if (message.role === "user") {
       const text = extractVisibleContent(message.content);
       if (text) {
         const parsed = parseAttachmentPrompt(text);
-        result.push({
-          id: uid("history-user"), kind: "user", ...parsed,
+        push({
+          id: historyTranscriptItemId("history-user", message.__mfEntryId) ?? uid("history-user"), kind: "user", ...parsed,
           entryId: typeof message.__mfEntryId === "string" ? message.__mfEntryId : undefined,
           timestamp: message.timestamp ?? message.__mfEntryTimestamp,
         });
@@ -501,6 +583,15 @@ function historyToTranscript(messages: any[]): TranscriptItem[] {
       // the restored conversation.
       if (assistantFailure && !historyFailure) continue;
 
+      const text = extractText(message);
+      const modelRequestId = `history-request-${messageIndex}`;
+      const runtimeMetadata = !text && !abortTerminal ? {
+        modelRequestId,
+        model: typeof message.model === "string" ? message.model : undefined,
+        provider: typeof message.provider === "string" ? message.provider : undefined,
+        modelOutputTokens: message.usage?.output,
+        modelStopReason: message.stopReason,
+      } : {};
       const content = Array.isArray(message.content) ? message.content : [];
       const toolCalls = content.filter((part: any) => part?.type === "toolCall");
       const batchId = toolCalls.length ? `history-batch-${messageIndex}` : undefined;
@@ -509,9 +600,10 @@ function historyToTranscript(messages: any[]): TranscriptItem[] {
         .map((part: any) => part.thinking)
         .join("\n\n");
       if (thinking) {
-        result.push({
-          id: uid("history-thinking"),
+        push({
+          id: historyTranscriptItemId("history-thinking", message.__mfEntryId) ?? uid("history-thinking"),
           kind: "thinking",
+          ...runtimeMetadata,
           title: "Thinking",
           text: thinking,
           timestamp: message.timestamp,
@@ -525,6 +617,7 @@ function historyToTranscript(messages: any[]): TranscriptItem[] {
         const item: TranscriptItem = {
           id: `history-tool-${callId}`,
           kind: "tool",
+          ...runtimeMetadata,
           title: String(part.name ?? "tool"),
           text: "",
           toolInput: formatToolArgs(String(part.name ?? "tool"), part.arguments ?? {}),
@@ -538,20 +631,24 @@ function historyToTranscript(messages: any[]): TranscriptItem[] {
           state: abortTerminal ? "interrupted" : "done",
         };
         toolsByCallId.set(callId, result.length);
-        result.push(item);
+        push(item);
       }
 
-      const text = extractText(message);
-      if (text) result.push({
-        id: uid("history-assistant"), kind: "assistant", text,
+      if (text || abortTerminal) push({
+        id: historyTranscriptItemId("history-assistant", message.__mfEntryId) ?? uid("history-assistant"), kind: "assistant", text,
+        state: abortTerminal ? "interrupted" : undefined,
+        entryId: typeof message.__mfEntryId === "string" ? message.__mfEntryId : undefined,
         timestamp: message.timestamp ?? message.__mfEntryTimestamp,
+        modelRequestId,
         modelDurationMs: validPiModelDurationMs(message.durationMs),
         model: typeof message.model === "string" ? message.model : undefined,
         provider: typeof message.provider === "string" ? message.provider : undefined,
+        modelOutputTokens: message.usage?.output,
+        modelStopReason: message.stopReason,
       });
       if (historyFailure) {
-        result.push({
-          id: uid("history-error"),
+        push({
+          id: historyTranscriptItemId("history-error", message.__mfEntryId) ?? uid("history-error"),
           kind: "error",
           title: "Error",
           text: historyFailure,
@@ -581,8 +678,8 @@ function historyToTranscript(messages: any[]): TranscriptItem[] {
               : "done",
         };
       } else {
-        result.push({
-          id: uid("history-tool-result"),
+        push({
+          id: historyTranscriptItemId("history-tool-result", message.__mfEntryId) ?? uid("history-tool-result"),
           kind: "tool",
           title: String(message.toolName ?? "tool"),
           text: "",
@@ -601,12 +698,13 @@ function historyToTranscript(messages: any[]): TranscriptItem[] {
     }
 
     if (message.role === "bashExecution") {
-      result.push({
-        id: uid("history-shell"),
+      push({
+        id: historyTranscriptItemId("history-shell", message.__mfEntryId) ?? uid("history-shell"),
         kind: "tool",
-        title: "shell",
+        title: "shell", runtimeRole: "user-shell", runId: null,
         text: "",
-        toolInput: `$ ${message.command ?? ""}`,
+        toolInput: String(message.command ?? ""),
+        toolExecutionStarted: true,
         toolOutput: String(message.output ?? ""),
         state: message.cancelled
           ? "interrupted"
@@ -620,13 +718,14 @@ function historyToTranscript(messages: any[]): TranscriptItem[] {
     if (message.role === "__moltenForgeCompactionEntry") {
       const details = message.details && typeof message.details === "object" ? message.details : {};
       const after = message.estimatedTokensAfter ?? details.estimatedTokensAfter;
-      result.push({
+      push({
         id: typeof message.id === "string" ? `history-compaction-${message.id}` : uid("history-compaction"),
         kind: "tool",
         title: "compact",
         text: "",
         toolInput: "Context compaction",
         toolOutput: compactionResultSummary(message.tokensBefore, after),
+        compactionSummary: compactionSummaryText(message.summary),
         state: "done",
         runtimeRole: "session-maintenance",
       });
@@ -639,8 +738,8 @@ function historyToTranscript(messages: any[]): TranscriptItem[] {
     if (message.role === "compactionSummary") continue;
 
     if (message.role === "branchSummary") {
-      result.push({
-        id: uid("history-summary"),
+      push({
+        id: historyTranscriptItemId("history-summary", message.__mfEntryId) ?? uid("history-summary"),
         kind: "system",
         title: "Branch summary",
         text: String(message.summary ?? ""),
@@ -648,36 +747,18 @@ function historyToTranscript(messages: any[]): TranscriptItem[] {
       continue;
     }
 
-    if (message.role === "custom" && message.display) {
-      const text = extractVisibleContent(message.content);
-      if (text) result.push({ id: uid("history-custom"), kind: "system", title: message.customType ?? "Extension", text });
-    }
+    const customMessage = visibleExtensionMessage(message);
+    if (customMessage) push({ id: historyTranscriptItemId("history-custom", message.__mfEntryId) ?? uid("history-custom"), ...customMessage });
   }
 
   return result;
 }
 
-function FolderIcon({ size = 16 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3 6.75A1.75 1.75 0 0 1 4.75 5h4.1l2 2h8.4A1.75 1.75 0 0 1 21 8.75v8.5A1.75 1.75 0 0 1 19.25 19H4.75A1.75 1.75 0 0 1 3 17.25z" />
-    </svg>
-  );
-}
 
 function PlusIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
       <path d="M12 5v14M5 12h14" />
-    </svg>
-  );
-}
-
-function RetryIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M20 11a8 8 0 1 0-2.34 5.66" />
-      <path d="M20 4v7h-7" />
     </svg>
   );
 }
@@ -757,14 +838,20 @@ type ComposerProps = {
   isStreaming: boolean;
   isBashRunning: boolean;
   inputBlocked: boolean;
+  waitingForExtensionInput?: boolean;
+  typographyKey: string;
   modelSelection?: ReactNode;
+  thinkingSelection?: ReactNode;
   contextControl?: ReactNode;
   draftSetterRef: { current: Dispatch<SetStateAction<string>> };
   workingDirectory: string;
   sessionPath: string | null;
+  incognito?: boolean;
+  readerOnly?: boolean;
   onSubmitRaw: (value: string, attachments: ManagedAttachment[], deliveryMode: QueueDelivery) => void | boolean | Promise<void | boolean>;
   onAbort: () => void | Promise<void>;
   onAbortBash: () => void | Promise<void>;
+  onComposerResize: (resize: () => void) => void;
 };
 
 const Composer = memo(function Composer({
@@ -773,14 +860,20 @@ const Composer = memo(function Composer({
   isStreaming,
   isBashRunning,
   inputBlocked,
+  waitingForExtensionInput = false,
+  typographyKey,
   modelSelection,
+  thinkingSelection,
   contextControl,
   draftSetterRef,
   workingDirectory,
   sessionPath,
+  incognito = false,
+  readerOnly = false,
   onSubmitRaw,
   onAbort,
   onAbortBash,
+  onComposerResize,
 }: ComposerProps) {
   const [deliveryMode, setDeliveryMode] = useState<QueueDelivery>(() => {
     try { return window.localStorage.getItem("mf-pi-queue-delivery") === "followUp" ? "followUp" : "steer"; }
@@ -790,18 +883,20 @@ const Composer = memo(function Composer({
     try { window.localStorage.setItem("mf-pi-queue-delivery", deliveryMode); } catch {}
   }, [deliveryMode]);
   const [input, setInput] = useState(() => {
+    if (incognito) return "";
     try { return takeReloadDraft(window.sessionStorage, workingDirectory, sessionPath); }
     catch { return ""; }
   });
   const inputRef = useRef(input);
   inputRef.current = input;
   useEffect(() => {
+    if (incognito) return;
     const persistDraftBeforeReload = () => {
       try { persistReloadDraft(window.sessionStorage, { cwd: workingDirectory, session: sessionPath, value: inputRef.current }); } catch {}
     };
     window.addEventListener("beforeunload", persistDraftBeforeReload);
     return () => window.removeEventListener("beforeunload", persistDraftBeforeReload);
-  }, [workingDirectory, sessionPath]);
+  }, [workingDirectory, sessionPath, incognito]);
   const [attachments, setAttachments] = useState<ManagedAttachment[]>([]);
   const [attachmentPending, setAttachmentPending] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
@@ -820,10 +915,10 @@ const Composer = memo(function Composer({
   }, [draftSetterRef]);
 
   const suggestions = useMemo(() => {
-    if (!input.startsWith("/") || input.includes(" ")) return [];
+    if (waitingForExtensionInput || !input.startsWith("/") || input.includes(" ")) return [];
     const prefix = input.slice(1).toLowerCase();
     return commands.filter((command) => command.name.toLowerCase().startsWith(prefix));
-  }, [commands, input]);
+  }, [commands, input, waitingForExtensionInput]);
 
   const groupedSuggestions = useMemo(() => {
     return COMMAND_SOURCE_ORDER
@@ -857,43 +952,47 @@ const Composer = memo(function Composer({
     });
   }, [suggestionIndex, suggestions.length]);
 
-  useLayoutEffect(() => {
+  const syncTextareaHeight = useCallback(() => {
     const textarea = textareaRef.current;
-    if (!textarea) return;
+    if (textarea && !waitingForExtensionInput) resizeComposerTextarea(textarea, onComposerResize);
+  }, [onComposerResize, waitingForExtensionInput]);
 
-    textarea.style.height = "auto";
-    const computedStyle = window.getComputedStyle(textarea);
-    const lineHeight = Number.parseFloat(computedStyle.lineHeight) || 24;
-    const paddingTop = Number.parseFloat(computedStyle.paddingTop) || 0;
-    const paddingBottom = Number.parseFloat(computedStyle.paddingBottom) || 0;
-    const paneHeight = textarea.closest<HTMLElement>(".chat-pane")?.clientHeight ?? window.innerHeight;
-    const maxHeight = textareaHeightLimit(paneHeight, lineHeight, paddingTop, paddingBottom);
+  useLayoutEffect(() => {
+    syncTextareaHeight();
+  }, [input, syncTextareaHeight]);
 
-    textarea.style.height = `${Math.min(textarea.scrollHeight, maxHeight)}px`;
+  // Font and tracking changes can rewrap a draft without changing its width.
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(syncTextareaHeight);
+    return () => window.cancelAnimationFrame(frame);
+  }, [typographyKey, syncTextareaHeight]);
 
-  }, [input]);
-
-  // A draft that was short on a large window must resize when the window shrinks.
+  // Rewrap on real width changes (including chat-width controls) and update
+  // the cap on pane resize. A textarea height-only notification is not a
+  // reason to measure again or to scroll the transcript.
   useEffect(() => {
     const textarea = textareaRef.current;
     const pane = textarea?.closest<HTMLElement>(".chat-pane");
     if (!textarea || !pane) return;
+    let width = textarea.getBoundingClientRect().width;
+    let paneHeight = pane.clientHeight;
     const sync = () => {
-      textarea.style.height = "auto";
-      const style = window.getComputedStyle(textarea);
-      const max = textareaHeightLimit(pane.clientHeight, Number.parseFloat(style.lineHeight) || 24,
-        Number.parseFloat(style.paddingTop) || 0, Number.parseFloat(style.paddingBottom) || 0);
-      textarea.style.height = `${Math.min(textarea.scrollHeight, max)}px`;
-
+      const nextWidth = textarea.getBoundingClientRect().width;
+      const nextPaneHeight = pane.clientHeight;
+      if (nextWidth === width && nextPaneHeight === paneHeight) return;
+      width = nextWidth;
+      paneHeight = nextPaneHeight;
+      syncTextareaHeight();
     };
     const observer = new ResizeObserver(sync);
     observer.observe(pane);
+    observer.observe(textarea);
     return () => observer.disconnect();
-  }, []);
+  }, [syncTextareaHeight]);
 
   // All asynchronous file staging lives in Composer, away from App/TranscriptView.
   const addNativePaths = useCallback(async (paths: string[]) => {
-    if (!paths.length || stagingRef.current) return;
+    if (incognito || !paths.length || stagingRef.current) return;
     stagingRef.current = true;
     setAttachmentPending(true);
     setAttachmentError(null);
@@ -913,10 +1012,10 @@ const Composer = memo(function Composer({
       }
     } catch (error) { setAttachmentError(String(error)); }
     finally { stagingRef.current = false; setAttachmentPending(false); }
-  }, []);
+  }, [incognito]);
 
   const addBrowserFiles = useCallback(async (files: File[]) => {
-    if (!files.length || stagingRef.current) return;
+    if (incognito || !files.length || stagingRef.current) return;
     stagingRef.current = true;
     setAttachmentPending(true);
     setAttachmentError(null);
@@ -940,11 +1039,11 @@ const Composer = memo(function Composer({
       }
     } catch (error) { setAttachmentError(String(error)); }
     finally { stagingRef.current = false; setAttachmentPending(false); }
-  }, []);
+  }, [incognito]);
 
   const pickAttachments = useCallback(async (imagesOnly: boolean) => {
     setAttachmentMenuOpen(false);
-    if (stagingRef.current) return;
+    if (incognito || stagingRef.current) return;
     stagingRef.current = true;
     setAttachmentPending(true);
     setAttachmentError(null);
@@ -960,7 +1059,7 @@ const Composer = memo(function Composer({
       if (picked.length > free) setAttachmentError(`Maximum ${MAX_ATTACHMENTS_PER_MESSAGE} attachments per message`);
     } catch (error) { setAttachmentError(String(error)); }
     finally { stagingRef.current = false; setAttachmentPending(false); }
-  }, []);
+  }, [incognito]);
 
   const removeAttachment = useCallback((attachment: ManagedAttachment) => {
     setAttachments((current) => current.filter((item) => item.id !== attachment.id));
@@ -969,6 +1068,7 @@ const Composer = memo(function Composer({
   }, []);
 
   useEffect(() => {
+    if (readerOnly || waitingForExtensionInput) return;
     let disposed = false;
     let stop: (() => void) | undefined;
     // Native OS drag/drop does not always generate DOM drop events in a Tauri webview.
@@ -984,7 +1084,7 @@ const Composer = memo(function Composer({
     }).then((unlisten) => { if (disposed) unlisten(); else stop = unlisten; })
       .catch((error) => console.warn("Native attachment drag/drop unavailable", error));
     return () => { disposed = true; stop?.(); };
-  }, [addNativePaths]);
+  }, [addNativePaths, readerOnly, waitingForExtensionInput]);
 
   useEffect(() => {
     if (!attachmentMenuOpen) return;
@@ -1092,6 +1192,7 @@ const Composer = memo(function Composer({
       )}
       <form
         className={`composer ${input.trimStart().startsWith("!") ? "composer-bash-mode" : ""}`.trim()}
+        hidden={waitingForExtensionInput}
         onSubmit={submit}
         onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
         onDrop={(event) => {
@@ -1119,14 +1220,15 @@ const Composer = memo(function Composer({
               void addBrowserFiles(files);
             }
           }}
-          placeholder="Message Pi or type /command…"
+          readOnly={waitingForExtensionInput}
+          placeholder={waitingForExtensionInput ? "Answer the extension question above…" : "Message Pi or type /command…"}
           rows={1}
           autoFocus
         />
         <div className="composer-actions">
           <div className="composer-left-actions">
             <div className="attachment-menu-root" ref={attachmentMenuRef}>
-              <button type="button" className="attachment-add-button" aria-label="Add attachment" title="Add attachment" aria-expanded={attachmentMenuOpen} disabled={attachmentPending} onClick={() => setAttachmentMenuOpen((open) => !open)}><Plus size={19} /></button>
+              <button type="button" className="attachment-add-button" aria-label="Add attachment" title={incognito ? "Attachments are disabled in incognito to avoid storing file copies" : "Add attachment"} aria-expanded={attachmentMenuOpen} disabled={attachmentPending || incognito} onClick={() => setAttachmentMenuOpen((open) => !open)}><Plus size={19} /></button>
               {attachmentMenuOpen && (
                 <div className="attachment-menu">
                   <button type="button" onClick={() => void pickAttachments(true)}><ImageIcon size={17} /> Add image</button>
@@ -1137,6 +1239,7 @@ const Composer = memo(function Composer({
             {attachmentError && <span className="attachment-error" title={attachmentError}>{attachmentError}</span>}
             <QueueModeSelect value={deliveryMode} onChange={setDeliveryMode} />
             {modelSelection}
+            {thinkingSelection}
           </div>
           <div className="composer-right-actions">
             {contextControl}
@@ -1200,28 +1303,61 @@ export default function App() {
     try { return readLastProjectSessions(window.localStorage); } catch { return {}; }
   })());
   const [piVersion, setPiVersion] = useState<string | null>(null);
+  const [piRelease, setPiRelease] = useState<PiRelease | null>(null);
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [switchingFolder, setSwitchingFolder] = useState(false);
+  const [loadingSessionPath, setLoadingSessionPath] = useState<string | null>(null);
   const [items, setItems] = useState<TranscriptItem[]>([]);
   const [frozenTranscriptItems, setFrozenTranscriptItems] = useState<TranscriptItem[] | null>(null);
   const [autoScrollEnabled, setAutoScrollEnabled] = useState(true);
   const [showScrollToBottomButton, setShowScrollToBottomButton] = useState(false);
   const [visualFlushSettling, setVisualFlushSettling] = useState(false);
+  const [foregroundRefreshToken, setForegroundRefreshToken] = useState(0);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const restoreOnNextHistoryRef = useRef(false);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [models, setModels] = useState<PiModel[]>([]);
   const [currentModel, setCurrentModel] = useState<PiModel | null>(null);
   const [currentThinking, setCurrentThinking] = useState<string | null>(null);
+  const thinkingModelKey = currentModel ? `${currentModel.provider}/${currentModel.id}` : "";
+  const [thinkingOptions, setThinkingOptions] = useState<{ modelKey: string; levels: string[] } | null>(null);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const [sessionView, setSessionView] = useState<"threaded" | "flat">(() => {
+    try { return window.localStorage.getItem("mf-session-view") === "flat" ? "flat" : "threaded"; } catch { return "threaded"; }
+  });
+  useEffect(() => { try { window.localStorage.setItem("mf-session-view", sessionView); } catch {} }, [sessionView]);
+  const [incognito, setIncognito] = useState(false);
+  const incognitoRef = useRef(false);
+  const setRuntimeIncognito = (value: boolean) => { incognitoRef.current = value; setIncognito(value); };
+  const [branchNavigation, setBranchNavigation] = useState<SessionBranchNavigation | null>(null);
+  const branchRefreshNeededRef = useRef(false);
   const [activeSessionPath, setActiveSessionPath] = useState<string | null>(null);
+  const activeSessionPathRef = useRef(activeSessionPath);
+  activeSessionPathRef.current = activeSessionPath;
+  const activeSessionIdRef = useRef<string | null>(null);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [activeSessionName, setActiveSessionName] = useState<string | null>(null);
+  // The reader owns no runtime state. Keep Pi's live transcript and composer
+  // mounted even when the user is reading another conversation.
+  const [browsedConversation, setBrowsedConversation] = useState<BrowsedConversation | null>(null);
+  const browsedConversationRef = useRef<BrowsedConversation | null>(null);
+  const browseRequestRef = useRef(0);
+  const setConversationBrowser = useCallback((view: BrowsedConversation | null) => {
+    browseRequestRef.current += 1;
+    // Also guard project-browser auto-selection, not only sidebar clicks.
+    const nextView = !incognitoRef.current && view?.session && isRuntimeSession({ path: activeSessionPathRef.current, id: activeSessionIdRef.current }, view.session) ? null : view;
+    browsedConversationRef.current = nextView;
+    setBrowsedConversation(nextView);
+  }, []);
+  useEffect(() => { if (!connected) setConversationBrowser(null); }, [connected, setConversationBrowser]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [isBashRunning, setIsBashRunning] = useState(false);
+  useTaskbarProgress(connected && (isStreaming || isBashRunning));
   const [inputBlocked, setInputBlocked] = useState(false);
   const [generationStatus, setGenerationStatus] = useState<GenerationStatus | null>(null);
-  const [extensionDialog, setExtensionDialog] = useState<ExtensionDialog | null>(null);
-  const [dialogValue, setDialogValue] = useState("");
+  const [extensionDialog, setExtensionDialog] = useState<ExtensionPrompt | null>(null);
+  const extensionPrompts = useRef(new ExtensionPromptQueue());
   const [status, setStatus] = useState<Record<string, string>>({});
   const [extensionWidgets, setExtensionWidgets] = useState<Record<string, ExtensionWidget>>({});
   const [extensionNotice, setExtensionNotice] = useState<ExtensionNotice | null>(null);
@@ -1240,24 +1376,56 @@ export default function App() {
     }
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const finalSpeechRef = useRef<SpeechCandidate | null>(null);
+  // Background/read-only chat navigation never interrupts manual playback.
+  useEffect(() => { speechPlayer.stopAutomatic(); }, [activeSessionId ?? activeSessionPath, browsedConversation?.session?.id, Boolean(browsedConversation), settingsOpen, connected, incognito]);
+  useEffect(() => {
+    const stopHiddenSpeech = () => { if (document.hidden || !document.hasFocus()) speechPlayer.stopAutomatic(); };
+    window.addEventListener("blur", stopHiddenSpeech);
+    document.addEventListener("visibilitychange", stopHiddenSpeech);
+    return () => { window.removeEventListener("blur", stopHiddenSpeech); document.removeEventListener("visibilitychange", stopHiddenSpeech); speechPlayer.stop(); };
+  }, []);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [appFontFamily, setAppFontFamily] = useState<AppFontFamily>(getInitialAppFontFamily);
+  const [appLetterSpacing, setAppLetterSpacing] = useState<AppLetterSpacing>(() => {
+    try { return readAppLetterSpacing(window.localStorage); } catch { return { ...DEFAULT_APP_LETTER_SPACING }; }
+  });
+  const [appFontSizes, setAppFontSizes] = useState<AppFontSizes>(() => {
+    try { return readAppFontSizes(window.localStorage); } catch { return { ...DEFAULT_APP_FONT_SIZES }; }
+  });
+  const [uiScale, setUiScale] = useState(() => {
+    try { return readUiScale(window.localStorage); } catch { return DEFAULT_UI_SCALE; }
+  });
+  const [uiScaleError, setUiScaleError] = useState<string | null>(null);
   const [themePreference, setThemePreference] = useState<ThemePreference>(() => getInitialAppearanceSettings().theme);
   const [systemPrefersDark, setSystemPrefersDark] = useState(getSystemPrefersDark);
   const [backgroundImagesEnabled, setBackgroundImagesEnabled] = useState(() => getInitialAppearanceSettings().backgroundImagesEnabled);
   const [wallpaperOverlayPercent, setWallpaperOverlayPercent] = useState(getInitialWallpaperOverlayPercent);
+  const [surfaceBlur, setSurfaceBlur] = useState(() => {
+    try { return readSurfaceBlur(window.localStorage); } catch { return 0; }
+  });
+  const [backgroundPlaybackSpeed, setBackgroundPlaybackSpeed] = useState<BackgroundPlaybackSpeed>(() => getInitialBackgroundPlaybackSettings().speed);
+  const [backgroundPauseInactive, setBackgroundPauseInactive] = useState(() => getInitialBackgroundPlaybackSettings().pauseInactive);
+  const [backgroundAudioEnabled, setBackgroundAudioEnabled] = useState(() => getInitialBackgroundPlaybackSettings().audioEnabled);
+  const [backgroundVolume, setBackgroundVolume] = useState(() => getInitialBackgroundPlaybackSettings().volume);
+  const [backgroundFit, setBackgroundFit] = useState<BackgroundFit>(() => getInitialBackgroundPlaybackSettings().fit);
+  const [backgroundHorizontalAlignment, setBackgroundHorizontalAlignment] = useState<BackgroundHorizontalAlignment>(() => getInitialBackgroundPlaybackSettings().horizontalAlignment);
+  const [backgroundVerticalAlignment, setBackgroundVerticalAlignment] = useState<BackgroundVerticalAlignment>(() => getInitialBackgroundPlaybackSettings().verticalAlignment);
   const [customBackgrounds, setCustomBackgrounds] = useState<CustomBackgroundViews>({});
   const [backgroundPickerTheme, setBackgroundPickerTheme] = useState<BackgroundTheme | null>(null);
   const [backgroundError, setBackgroundError] = useState<string | null>(null);
   const [backgroundsHydrated, setBackgroundsHydrated] = useState(false);
   const [appInitializing, setAppInitializing] = useState(true);
   const [loadingVisualReadyUrl, setLoadingVisualReadyUrl] = useState<string | null | undefined>(undefined);
+  const [startupVisualComplete, setStartupVisualComplete] = useState(false);
   const [autoExpandThinking, setAutoExpandThinking] = useState(() => getStoredBoolean(AUTO_EXPAND_THINKING_STORAGE_KEY, true));
+  const [preferToolDescriptions, setPreferToolDescriptions] = useState(() => getStoredBoolean(TOOL_DESCRIPTIONS_STORAGE_KEY, false));
   const [autoExpandTools, setAutoExpandTools] = useState(() => getStoredBoolean(AUTO_EXPAND_TOOLS_STORAGE_KEY, true));
   const [timelineMode, setTimelineMode] = useState<TimelineMode>(() => {
     try { return readTimelineMode(window.localStorage, TIMELINE_MODE_STORAGE_KEY); } catch { return "compact"; }
   });
   const [notifyWhenBackground, setNotifyWhenBackground] = useState(() => getStoredBoolean(BACKGROUND_COMPLETION_NOTIFICATION_KEY, false));
+  const [soundWhenBackground, setSoundWhenBackground] = useState(() => getStoredBoolean(BACKGROUND_COMPLETION_SOUND_KEY, true));
   const [notificationError, setNotificationError] = useState<string | null>(null);
   const backgroundRunStartedRef = useRef(false);
   const agentRunStartedAtRef = useRef<number | null>(null);
@@ -1265,6 +1433,8 @@ export default function App() {
   // user turns before settlement. Keep *all* of those turns unfolded until
   // agent_settled, not just the last turn in the transcript.
   const [activeRunFirstUserId, setActiveRunFirstUserId] = useState<string | null>(null);
+  const activeRunIdRef = useRef<string | null>(null);
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [chatResizeMarker, setChatResizeMarker] = useState({ y: 120, visible: false });
   const [sidebarResizeMarker, setSidebarResizeMarker] = useState({ y: 120, visible: false });
   const rememberProject = useCallback((workingDirectory: string) => {
@@ -1319,6 +1489,7 @@ export default function App() {
   const silentRequestIds = useRef(new Set<string>());
   const historyRequestIds = useRef(new Set<string>());
   const pendingRpcResponses = useRef(new Map<string, PendingRpcResponse>());
+  const systemPromptRequests = useRef(new SystemPromptRequests());
   const liveStatsRequestIds = useRef(new Set<string>());
   const liveStatsRefreshTimerRef = useRef<number | null>(null);
   const liveStatsRefreshInFlightRef = useRef(false);
@@ -1337,6 +1508,8 @@ export default function App() {
   const directBashRunningRef = useRef(false);
   const inputBlockCountRef = useRef(0);
   const activeRetryId = useRef<string | null>(null);
+  // An idle model-request snapshot during retry backoff is not agent settlement.
+  const retryRunPendingRef = useRef(false);
   const retryNoticeIdsRef = useRef(new Set<string>());
   const pendingAssistantErrorRef = useRef<string | null>(null);
   const providerAbortPendingRef = useRef(false);
@@ -1349,24 +1522,11 @@ export default function App() {
   const transcriptContentRef = useRef<HTMLDivElement | null>(null);
   const composerDraftSetterRef = useRef<Dispatch<SetStateAction<string>>>(() => {});
   const userMessageDeliveryRef = useRef(createPiUserMessageDelivery());
+  const optimisticUserIdRef = useRef<string | null>(null);
   const composerWrapRef = useRef<HTMLElement | null>(null);
   const chatPaneRef = useRef<HTMLElement | null>(null);
   const chatWidthGuidesRef = useRef<HTMLDivElement | null>(null);
   const sessionSidebarRef = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    const snapshot = () => {
-      const transcript = transcriptRef.current;
-      if (!transcript || !cwd.trim() || !connected) return;
-      try {
-        persistReloadViewport(window.sessionStorage, {
-          cwd, session: activeSessionPath, scrollTop: transcript.scrollTop,
-          atBottom: shouldAutoScroll.current,
-        });
-      } catch {}
-    };
-    window.addEventListener("beforeunload", snapshot);
-    return () => window.removeEventListener("beforeunload", snapshot);
-  }, [cwd, connected, activeSessionPath]);
   const activeChatResizeSideRef = useRef<"left" | "right" | null>(null);
   const sidebarResizingRef = useRef(false);
   const shouldAutoScroll = useRef(true);
@@ -1389,6 +1549,11 @@ export default function App() {
     viewportOffset: number;
   } | null>(null);
   const preferredModelRef = useRef(getStoredPreferredModel());
+  const preferredThinkingRef = useRef<string | null | undefined>(undefined);
+  if (preferredThinkingRef.current === undefined) {
+    try { preferredThinkingRef.current = readPreferredThinking(window.localStorage); }
+    catch { preferredThinkingRef.current = null; }
+  }
   const backgroundInputRef = useRef<HTMLInputElement | null>(null);
   const backgroundPickerThemeRef = useRef<BackgroundTheme | null>(null);
   const backgroundObjectUrlsRef = useRef<Partial<Record<BackgroundTheme, string>>>({});
@@ -1421,6 +1586,15 @@ export default function App() {
     setIsBashRunning(value);
   }, []);
 
+  const signalBackgroundCompletion = useCallback((eligible: boolean) => {
+    void requestBackgroundCompletionAttention(
+      eligible,
+      () => isCompletionForeground(() => getCurrentWindow().isFocused(), () => !document.hidden && document.hasFocus()),
+      () => !isStreamingRef.current && !directBashRunningRef.current,
+      () => getCurrentWindow().requestUserAttention(UserAttentionType.Informational),
+    ).catch(error => console.warn("Taskbar attention unavailable", error));
+  }, []);
+
   const beginInputBlock = useCallback(() => {
     inputBlockCountRef.current += 1;
     setInputBlocked(true);
@@ -1432,8 +1606,12 @@ export default function App() {
   }, []);
 
   const resetTransientRuntime = useCallback(() => {
+    finalSpeechRef.current = null;
+    retryRunPendingRef.current = false;
     agentRunStartedAtRef.current = null;
     setActiveRunFirstUserId(null);
+    activeRunIdRef.current = null;
+    setActiveRunId(null);
     assistantId.current = null;
     thinkingId.current = null;
     toolCallByContentIndex.current.clear();
@@ -1447,6 +1625,7 @@ export default function App() {
     activeCompactionId.current = null;
     pendingManualCompactionInstructions.current = null;
     userMessageDeliveryRef.current.reset();
+    optimisticUserIdRef.current = null;
   }, []);
 
   // Keep the stdio/event subscription stable while dispatching each Pi record
@@ -1464,7 +1643,7 @@ export default function App() {
 
     input.addEventListener("cancel", handleCancel);
     return () => input.removeEventListener("cancel", handleCancel);
-  }, []);
+  }, [startupVisualComplete]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
@@ -1488,6 +1667,18 @@ export default function App() {
   useEffect(() => {
     try { window.localStorage.setItem(WALLPAPER_OVERLAY_STORAGE_KEY, String(wallpaperOverlayPercent)); } catch {}
   }, [wallpaperOverlayPercent]);
+  useEffect(() => {
+    try { writeSurfaceBlur(window.localStorage, surfaceBlur); } catch {}
+  }, [surfaceBlur]);
+  useEffect(() => {
+    try {
+      writeBackgroundPlaybackSettings(window.localStorage, {
+        speed: backgroundPlaybackSpeed, pauseInactive: backgroundPauseInactive,
+        audioEnabled: backgroundAudioEnabled, volume: backgroundVolume, fit: backgroundFit,
+        horizontalAlignment: backgroundHorizontalAlignment, verticalAlignment: backgroundVerticalAlignment,
+      });
+    } catch {}
+  }, [backgroundPlaybackSpeed, backgroundPauseInactive, backgroundAudioEnabled, backgroundVolume, backgroundFit, backgroundHorizontalAlignment, backgroundVerticalAlignment]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1498,8 +1689,10 @@ export default function App() {
         const nextUrls: Partial<Record<BackgroundTheme, string>> = {};
         for (const [theme, record] of records) {
           if (!record) continue;
-          const url = URL.createObjectURL(record.blob);
-          next[theme] = { name: record.name, url };
+          const kind = backgroundMediaKind(record);
+          if (!kind) continue;
+          const url = URL.createObjectURL(backgroundMediaBlob(record, record.blob));
+          next[theme] = { name: record.name, url, kind };
           nextUrls[theme] = url;
         }
         for (const theme of ["light", "dark"] as const) { const url = backgroundObjectUrlsRef.current[theme]; if (url) URL.revokeObjectURL(url); }
@@ -1540,9 +1733,11 @@ export default function App() {
       return;
     }
 
-    const url = URL.createObjectURL(record.blob);
+    const kind = backgroundMediaKind(record);
+    if (!kind) return;
+    const url = URL.createObjectURL(backgroundMediaBlob(record, record.blob));
     backgroundObjectUrlsRef.current[theme] = url;
-    setCustomBackgrounds((current) => ({ ...current, [theme]: { name: record.name, url } }));
+    setCustomBackgrounds((current) => ({ ...current, [theme]: { name: record.name, url, kind } }));
   }, []);
 
   const chooseBackgroundImage = useCallback((theme: BackgroundTheme) => {
@@ -1563,17 +1758,18 @@ export default function App() {
       return;
     }
     if (!isSupportedBackgroundImage(file)) {
-      setBackgroundError("Choose a JPEG, PNG, WebP, or AVIF image.");
+      setBackgroundError("Choose a JPEG, PNG, WebP, AVIF, GIF, MP4, or WebM file.");
       backgroundPickerThemeRef.current = null;
       setBackgroundPickerTheme(null);
       return;
     }
     try {
+      await validateBackgroundMedia(file);
       const record = await saveStoredBackground(theme, file);
       applyStoredBackground(theme, record);
       setBackgroundError(null);
     } catch (error) {
-      setBackgroundError(`Could not save background image: ${String(error)}`);
+      setBackgroundError(`Could not save background: ${String(error)}`);
     } finally {
       backgroundPickerThemeRef.current = null;
       setBackgroundPickerTheme(null);
@@ -1586,7 +1782,7 @@ export default function App() {
       await clearStoredBackground(theme);
       applyStoredBackground(theme, null);
     } catch (error) {
-      setBackgroundError(`Could not clear background image: ${String(error)}`);
+      setBackgroundError(`Could not clear background: ${String(error)}`);
     }
   }, [applyStoredBackground]);
 
@@ -1607,22 +1803,6 @@ export default function App() {
     programmaticScrollUntilRef.current = Date.now() + durationMs;
   }, []);
 
-  const getElementPathWithinMessage = useCallback((root: HTMLElement, element: HTMLElement) => {
-    const path: number[] = [];
-    let current: HTMLElement | null = element;
-
-    while (current && current !== root) {
-      const parent: HTMLElement | null = current.parentElement;
-      if (!parent) return null;
-      const index = Array.prototype.indexOf.call(parent.children, current);
-      if (index < 0) return null;
-      path.unshift(index);
-      current = parent;
-    }
-
-    return current === root ? path : null;
-  }, []);
-
   const getElementByPath = useCallback((root: HTMLElement, path: number[]) => {
     let current: Element = root;
     for (const index of path) {
@@ -1633,100 +1813,35 @@ export default function App() {
     return current instanceof HTMLElement ? current : null;
   }, []);
 
-  const captureReaderScrollAnchor = useCallback(() => {
+  const captureReaderScrollAnchor = useCallback(() => captureTranscriptViewportAnchor(transcriptRef.current), []);
+
+  // One snapshot captures both numeric position and the actual visible message.
+  // Numeric offsets alone drift as virtualized Markdown/CodeMirror rows settle.
+  const saveVisibleViewport = useCallback((workingDirectory: string, sessionPath: string | null, forReload = false) => {
     const transcript = transcriptRef.current;
-    if (!transcript) return null;
-
-    const scrollRect = transcript.getBoundingClientRect();
-    const anchorY = scrollRect.top + 8;
-    const messageElements = transcript.querySelectorAll<HTMLElement>("[data-message-id]");
-    let anchorMessage: HTMLElement | null = null;
-    let nearestMessage: HTMLElement | null = null;
-    let nearestDistance = Number.POSITIVE_INFINITY;
-
-    for (const messageElement of messageElements) {
-      const rect = messageElement.getBoundingClientRect();
-      if (rect.height <= 0 || rect.bottom <= scrollRect.top || rect.top >= scrollRect.bottom) continue;
-      if (rect.top <= anchorY && rect.bottom >= anchorY) {
-        anchorMessage = messageElement;
-        break;
-      }
-      const distance = Math.abs(rect.top - anchorY);
-      if (distance < nearestDistance) {
-        nearestDistance = distance;
-        nearestMessage = messageElement;
-      }
-    }
-
-    anchorMessage = anchorMessage ?? nearestMessage;
-    const messageId = anchorMessage?.getAttribute("data-message-id");
-    if (!anchorMessage || !messageId) return null;
-
-    const candidates = [
-      anchorMessage,
-      ...anchorMessage.querySelectorAll<HTMLElement>(
-        [
-          ".virtual-markdown-block",
-          ".chat-code-block",
-          ".chat-code-viewer",
-          "blockquote",
-          "details",
-          "h1",
-          "h2",
-          "h3",
-          "h4",
-          "h5",
-          "h6",
-          "li",
-          "ol",
-          "p",
-          "pre",
-          "table",
-          "ul",
-        ].join(","),
-      ),
-    ];
-
-    let anchorElement: HTMLElement = anchorMessage;
-    let containingCandidate: HTMLElement | null = null;
-    let nearestCandidate: HTMLElement | null = null;
-    let nearestCandidateDistance = Number.POSITIVE_INFINITY;
-    let containingDepth = -1;
-
-    for (const candidate of candidates) {
-      const rect = candidate.getBoundingClientRect();
-      if (rect.height <= 0 || rect.bottom <= scrollRect.top || rect.top >= scrollRect.bottom) continue;
-      if (rect.top <= anchorY && rect.bottom >= anchorY) {
-        let depth = 0;
-        let current: HTMLElement | null = candidate;
-        while (current && current !== anchorMessage) {
-          depth += 1;
-          current = current.parentElement;
-        }
-        if (current !== anchorMessage) continue;
-        if (depth > containingDepth) {
-          containingDepth = depth;
-          containingCandidate = candidate;
-        }
-        continue;
-      }
-      const distance = Math.abs(rect.top - anchorY);
-      if (distance < nearestCandidateDistance) {
-        nearestCandidateDistance = distance;
-        nearestCandidate = candidate;
-      }
-    }
-
-    anchorElement = containingCandidate ?? nearestCandidate ?? anchorMessage;
-    const elementPath = getElementPathWithinMessage(anchorMessage, anchorElement);
-    if (!elementPath) return null;
-
-    return {
-      messageId,
-      elementPath,
-      viewportOffset: anchorElement.getBoundingClientRect().top - scrollRect.top,
+    if (incognitoRef.current || !transcript || !connected || !workingDirectory.trim() || historyLoading || itemsRef.current.length === 0) return;
+    const snapshot = {
+      cwd: workingDirectory,
+      session: sessionPath,
+      scrollTop: Math.max(0, transcript.scrollTop),
+      atBottom: shouldAutoScroll.current,
+      anchor: shouldAutoScroll.current ? null : captureReaderScrollAnchor(),
     };
-  }, [getElementPathWithinMessage]);
+    try {
+      persistSessionViewport(window.sessionStorage, snapshot);
+      if (forReload) persistReloadViewport(window.sessionStorage, snapshot);
+    } catch {}
+  }, [captureReaderScrollAnchor, connected, historyLoading]);
+
+  // A WebView reload is not guaranteed to dispatch a final scroll event.
+  // Keep the last visible state while navigating and take a synchronous final
+  // snapshot on reload. Store it per session so switching does not teleport.
+  const lastViewportSnapshotAtRef = useRef(0);
+  useEffect(() => {
+    const snapshot = () => saveVisibleViewport(lastCwd.current || cwd, activeSessionPathRef.current, true);
+    window.addEventListener("beforeunload", snapshot);
+    return () => window.removeEventListener("beforeunload", snapshot);
+  }, [cwd, saveVisibleViewport]);
 
   const clearReaderScrollLock = useCallback(() => {
     readerScrollLockRef.current = null;
@@ -1806,12 +1921,21 @@ export default function App() {
   }, []);
 
   const disableAutoFollow = useCallback((freezeVisuals = true) => {
+    // There is no reader position to freeze while every turn fits on screen.
+    // This also covers disclosure clicks and keyboard activation, not only wheel input.
+    const transcript = transcriptRef.current;
+    if (freezeVisuals && transcript && !chatHasScrollableContent(transcript)) return;
     clearReaderScrollLock();
     if (!shouldAutoScroll.current && (!freezeVisuals || frozenTranscriptItemsRef.current)) return;
     setAutoScrollMode(false);
     cancelAutoFollowMotion();
     if (freezeVisuals) freezeTranscriptVisuals();
   }, [cancelAutoFollowMotion, clearReaderScrollLock, freezeTranscriptVisuals, setAutoScrollMode]);
+
+  const beginSearchNavigation = useCallback(() => {
+    disableAutoFollow(true);
+    markProgrammaticScroll(1000);
+  }, [disableAutoFollow, markProgrammaticScroll]);
 
   const scheduleScrollToBottom = useCallback((force = false, settleFrames?: number) => {
     if (readerScrollLockRef.current) return;
@@ -1887,6 +2011,39 @@ export default function App() {
     stickyScrollFrameRef.current = window.requestAnimationFrame(runFrame);
   }, [markProgrammaticScroll]);
 
+  // Typing can grow the normal-flow composer and shorten the transcript grid
+  // row. Keep the bottom pinned if the reader was physically there, even when
+  // manual scroll ownership has not re-armed auto-follow. No per-keystroke
+  // App state update and no upward programmatic scroll writes.
+  const preserveViewportOnComposerResize = useCallback((resize: () => void) => {
+    const transcript = transcriptRef.current;
+    const geometry = () => transcript ? ({
+      scrollHeight: transcript.scrollHeight,
+      scrollTop: transcript.scrollTop,
+      clientHeight: transcript.clientHeight,
+    }) : null;
+    // The moving-bottom loop is the sole writer when follow is armed. The
+    // dock observer re-arms it on real resize; do not compete on keystrokes.
+    if (shouldAutoScroll.current) {
+      const before = geometry();
+      resize();
+      const after = geometry();
+      // Composer measures outside the grid and calls this only when its
+      // requested height changes. Re-arm follow only for real geometry changes.
+      if (before && after && (
+        before.clientHeight !== after.clientHeight ||
+        before.scrollHeight !== after.scrollHeight ||
+        before.scrollTop !== after.scrollTop
+      )) scheduleScrollToBottom();
+      return;
+    }
+    const target = targetAfterComposerResize(geometry, resize);
+    if (target === null || !transcript || readerScrollLockRef.current) return;
+    markProgrammaticScroll(80);
+    transcript.scrollTop = target;
+    lastTranscriptScrollTopRef.current = transcript.scrollTop;
+  }, [markProgrammaticScroll, scheduleScrollToBottom]);
+
   const resumeAutoFollow = useCallback(() => {
     clearReaderScrollLock();
     frozenTranscriptItemsRef.current = null;
@@ -1895,6 +2052,50 @@ export default function App() {
     setShowScrollToBottomButton(false);
     window.requestAnimationFrame(() => scheduleScrollToBottom(false));
   }, [clearReaderScrollLock, scheduleScrollToBottom, setAutoScrollMode]);
+
+  // Only recover a stale frozen snapshot or a short non-scrollable chat.
+  // Plain window focus must not remeasure the list or force a scroll: active
+  // follow/ResizeObserver already handles new tool rows, and focus-driven
+  // forced jumps cause the text to visibly shift even at the bottom.
+  const recoverLiveTranscriptOnReturn = useCallback(() => {
+    if (settingsOpen || document.visibilityState === "hidden") return;
+    const transcript = transcriptRef.current;
+    if (!transcript) return;
+    const action = liveTranscriptForegroundAction({
+      isStreaming: isStreamingRef.current,
+      isFollowing: shouldAutoScroll.current,
+      hasFrozenSnapshot: frozenTranscriptItemsRef.current !== null,
+      isScrollable: chatHasScrollableContent(transcript),
+      distanceFromBottom: chatDistanceFromBottom({
+        scrollHeight: transcript.scrollHeight,
+        scrollTop: transcript.scrollTop,
+        clientHeight: transcript.clientHeight,
+      }),
+    });
+    if (action !== "resume") return;
+    resumeAutoFollow();
+    // Re-measure only when genuinely releasing a stale snapshot. Never force
+    // an immediate bottom jump merely because the window regained focus.
+    setForegroundRefreshToken((value) => value + 1);
+  }, [resumeAutoFollow, settingsOpen]);
+
+  useEffect(() => {
+    const onWindowReturn = () => {
+      if (document.hasFocus()) recoverLiveTranscriptOnReturn();
+    };
+    window.addEventListener("focus", onWindowReturn);
+    document.addEventListener("visibilitychange", onWindowReturn);
+    return () => {
+      window.removeEventListener("focus", onWindowReturn);
+      document.removeEventListener("visibilitychange", onWindowReturn);
+    };
+  }, [recoverLiveTranscriptOnReturn]);
+
+  const settingsWasOpenRef = useRef(settingsOpen);
+  useEffect(() => {
+    if (settingsWasOpenRef.current && !settingsOpen) recoverLiveTranscriptOnReturn();
+    settingsWasOpenRef.current = settingsOpen;
+  }, [recoverLiveTranscriptOnReturn, settingsOpen]);
 
   const flushFrozenTranscriptAtSettle = useCallback(() => {
     if (!frozenTranscriptItemsRef.current) return;
@@ -1986,8 +2187,16 @@ export default function App() {
   }, [holdReaderAnchorThroughLayoutChange, scheduleScrollToBottom]);
 
   const updateItems = useCallback((updater: (current: TranscriptItem[]) => TranscriptItem[]) => {
+    const runId = activeRunIdRef.current;
     setItems((current) => {
-      const next = updater(current);
+      let next = updater(current);
+      // Runtime append paths include direct tool creation as well as append().
+      // Existing rows retain their original run, even if updated much later.
+      if (next.length > current.length) {
+        const previousIds = new Set(current.map(item => item.id));
+        next = next.map(item => item.kind !== "user" && item.runId === undefined && !previousIds.has(item.id)
+          ? { ...item, runId } : item);
+      }
       itemsRef.current = next;
       return next;
     });
@@ -2016,11 +2225,20 @@ export default function App() {
   const dismissRetryNotices = useCallback(() => {
     const ids = retryNoticeIdsRef.current;
     if (ids.size === 0) return;
+    const wasProviderRetry = activeRetryId.current !== null;
     const removed = new Set(ids);
     ids.clear();
     updateItems((current) => current.filter((item) => !removed.has(item.id)));
     activeRetryId.current = null;
-  }, [updateItems]);
+    // A frozen retry snapshot can otherwise keep showing the expired notice
+    // and hide resumed tools while the separate generation status advances.
+    // Reuse the existing physical-bottom recovery rule, never an unconditional
+    // jump. A reader above bottom or currently scrolling retains ownership.
+    if (wasProviderRetry && frozenTranscriptItemsRef.current &&
+        !readerScrollLockRef.current && Date.now() >= manualScrollInputUntilRef.current) {
+      recoverLiveTranscriptOnReturn();
+    }
+  }, [updateItems, recoverLiveTranscriptOnReturn]);
 
   const markRunningRuntimeInterrupted = useCallback(() => {
     updateItems((current) => interruptRunningRuntimeItems(current));
@@ -2055,6 +2273,38 @@ export default function App() {
     }
   }, []);
 
+  const syncExtensionPrompt = useCallback(() => {
+    extensionPrompts.current.expire();
+    const current = extensionPrompts.current.current;
+    setExtensionDialog(current);
+    setGenerationStatus(status => interruptInFlightRef.current ? status : current ? "Waiting for input"
+      : status === "Waiting for input" ? (isStreamingRef.current ? "Composing" : null) : status);
+  }, []);
+
+  const replyToExtensionPrompt = useCallback(async (id: string, payload: ExtensionPromptAnswer) => {
+    const dialog = extensionPrompts.current.beginReply(id);
+    if (!dialog) return;
+    syncExtensionPrompt();
+    try {
+      // One-way sub-protocol: no correlated command acknowledgement exists.
+      await sendRecord({ type: "extension_ui_response", id: dialog.id, ...payload });
+      extensionPrompts.current.finishReply(dialog, true);
+    } catch (error) {
+      extensionPrompts.current.finishReply(dialog, false);
+      setExtensionNotice({ id: crypto.randomUUID(), kind: "error", message: `Could not answer Pi extension prompt: ${String(error)}` });
+    }
+    syncExtensionPrompt();
+  }, [sendRecord, syncExtensionPrompt]);
+
+  useEffect(() => {
+    if (extensionDialog?.expiresAt === undefined) return;
+    const timer = window.setTimeout(() => {
+      extensionPrompts.current.expire();
+      syncExtensionPrompt();
+    }, Math.max(0, Math.min(2_147_483_647, extensionDialog.expiresAt - Date.now())));
+    return () => window.clearTimeout(timer);
+  }, [extensionDialog, syncExtensionPrompt]);
+
   const rejectPendingRpcResponses = useCallback((reason: string) => {
     const error = new Error(reason);
     for (const [id, pending] of pendingRpcResponses.current) {
@@ -2064,6 +2314,7 @@ export default function App() {
       historyRequestIds.current.delete(id);
     }
     pendingRpcResponses.current.clear();
+    systemPromptRequests.current.cancelAll();
   }, []);
 
   const sendRecordAndWait = useCallback((
@@ -2111,17 +2362,27 @@ export default function App() {
     const model = state.model as PiModel | undefined;
     setCurrentModel(model ?? null);
     setCurrentThinking(typeof state.thinkingLevel === "string" ? state.thinkingLevel : null);
-    setActiveSessionPath(typeof state.sessionFile === "string" ? state.sessionFile : null);
+    const nextSessionPath = typeof state.sessionFile === "string" ? state.sessionFile : null;
+    if (activeSessionPathRef.current !== nextSessionPath) { setBranchNavigation(null); branchRefreshNeededRef.current = false; }
+    activeSessionPathRef.current = nextSessionPath;
+    setActiveSessionPath(activeSessionPathRef.current);
+    activeSessionIdRef.current = typeof state.sessionId === "string" ? state.sessionId : null;
+    setActiveSessionId(activeSessionIdRef.current);
+    if (!incognitoRef.current && browsedConversationRef.current?.session && isRuntimeSession({ path: nextSessionPath, id: activeSessionIdRef.current }, browsedConversationRef.current.session)) {
+      setConversationBrowser(null);
+    }
     setActiveSessionName(typeof state.sessionName === "string" ? state.sessionName : null);
     const runtime = piRuntimeSnapshot(state);
-    setStreamingState(runtime.busy);
+    const retryPending = (retryRunPendingRef.current || activeSummarizationRetryId.current !== null) && !interruptInFlightRef.current;
+    setStreamingState(runtime.busy || retryPending);
     setGenerationStatus((current) => {
+      if (retryPending) return current ?? "Retrying";
       if (!runtime.busy) return null;
       if (runtime.isCompacting) return "Compacting context";
       if (!runtime.isStreaming && runtime.pendingMessageCount > 0) return current ?? "Queued";
       return current ?? "Composing";
     });
-  }, [setStreamingState]);
+  }, [setStreamingState, setConversationBrowser]);
 
   const refreshSessions = useCallback(async (workingDirectory = cwd): Promise<SessionInfo[]> => {
     if (!workingDirectory.trim()) return [];
@@ -2168,10 +2429,88 @@ export default function App() {
     if (!response.success) throw new Error(String(response.error ?? "Pi rejected get_available_models."));
   }, [connected, sendRecordAndWait]);
 
-  const selectModelFromPicker = useCallback(async (model: PiModel) => {
-    const response = await sendRecordAndWait(createSetModelRecord(model), { silent: true });
-    if (!response.success) throw new Error(String(response.error ?? "Pi rejected set_model."));
+  const loadSettingsModels = useCallback(async (): Promise<PiModel[]> => {
+    if (!connected) throw new Error("Open a project to inspect available models.");
+    const response = await sendRecordAndWait({ type: "get_available_models" }, { silent: true });
+    if (!response.success || !Array.isArray(response.data?.models)) throw new Error(String(response.error ?? "Pi did not return its model catalog."));
+    return (response.data.models as PiModel[])
+      .filter(model => typeof model?.provider === "string" && typeof model?.id === "string")
+      .map(model => ({ provider: model.provider, id: model.id,
+        name: typeof model.name === "string" ? model.name : undefined,
+        contextWindow: typeof model.contextWindow === "number" ? model.contextWindow : undefined,
+        reasoning: model.reasoning === true,
+        input: Array.isArray(model.input) ? model.input.filter(value => typeof value === "string") : undefined,
+      }));
+  }, [connected, sendRecordAndWait]);
+
+  const loadSystemPrompt = useCallback(async (): Promise<string> => {
+    if (!connected) throw new Error("Open a project to inspect its system prompt.");
+    const session = activeSessionIdRef.current;
+    // Recheck discovery before sending a slash command; a missing extension
+    // must not accidentally turn the inspection into a model prompt.
+    const discovered = await refreshCommands();
+    if (!hasSystemPromptCommand(discovered)) throw new Error("System prompt inspection is unavailable. Reload Pi to load the bundled extension.");
+    if (session !== activeSessionIdRef.current || isStreamingRef.current || directBashRunningRef.current || inputBlockCountRef.current > 0 || projectSwitchInFlightRef.current) throw new Error("Pi is busy or the session changed. Refresh when idle.");
+    return systemPromptRequests.current.request(crypto.randomUUID(), message => sendRecordAndWait({ type: "prompt", message }, { silent: true }));
+  }, [connected, refreshCommands, sendRecordAndWait]);
+
+  const rememberPreferredThinking = useCallback((level: string) => {
+    preferredThinkingRef.current = level;
+    try { writePreferredThinking(window.localStorage, level); } catch {}
+  }, []);
+
+  const restorePreferredThinking = useCallback(async (current?: unknown) => {
+    try {
+      await restoreThinkingPreference(preferredThinkingRef.current ?? null,
+        (record) => sendRecordAndWait(record, { silent: true }), current);
+    } catch (error) {
+      console.warn("Could not restore preferred thinking level", error);
+    }
   }, [sendRecordAndWait]);
+
+  const selectModelFromPicker = useCallback(async (model: PiModel) => {
+    if (inputBlockCountRef.current > 0) throw new Error("Wait for the current Pi operation to finish.");
+    beginInputBlock();
+    try {
+      const response = await sendRecordAndWait(createSetModelRecord(model), { silent: true });
+      if (!response.success) throw new Error(String(response.error ?? "Pi rejected set_model."));
+      await restorePreferredThinking();
+      if (!isStreamingRef.current && !directBashRunningRef.current) {
+        const state = await sendRecordAndWait({ type: "get_state" }, { silent: true });
+        if (!state.success) throw new Error(String(state.error ?? "Pi state sync failed."));
+      }
+    } finally { endInputBlock(); }
+  }, [beginInputBlock, endInputBlock, restorePreferredThinking, sendRecordAndWait]);
+
+  // Query capability from Pi when the selected model or runtime changes, not on
+  // streaming updates. Ignore stale replies if the user switches models again.
+  useEffect(() => {
+    setThinkingOptions(null);
+    if (!connected || !thinkingModelKey) return;
+    let cancelled = false;
+    void sendRecordAndWait({ type: "get_available_thinking_levels" }, { silent: true })
+      .then((response) => {
+        if (!cancelled && response.success) setThinkingOptions({ modelKey: thinkingModelKey, levels: parseThinkingLevels(response.data?.levels) });
+      })
+      .catch((error) => { if (!cancelled) console.warn("Could not get Pi thinking levels", error); });
+    return () => { cancelled = true; };
+  }, [connected, thinkingModelKey, sendRecordAndWait]);
+
+  const selectThinkingFromPicker = useCallback(async (level: string) => {
+    if (!connected || isStreamingRef.current || directBashRunningRef.current || inputBlockCountRef.current > 0) return;
+    if (thinkingOptions?.modelKey !== thinkingModelKey || !thinkingOptions.levels.includes(level) || level === currentThinking) return;
+    beginInputBlock();
+    try {
+      const response = await sendRecordAndWait({ type: "set_thinking_level", level }, { silent: true });
+      if (!response.success) throw new Error(String(response.error ?? "Pi rejected thinking level."));
+      rememberPreferredThinking(level);
+      // Pi can clamp the requested level. Read the effective value, not the request.
+      const state = await sendRecordAndWait({ type: "get_state" }, { silent: true });
+      if (!state.success) throw new Error(String(state.error ?? "Pi state sync failed."));
+    } catch (error) {
+      setExtensionNotice({ id: crypto.randomUUID(), kind: "error", message: `Could not change thinking level: ${String(error)}` });
+    } finally { endInputBlock(); }
+  }, [connected, thinkingOptions, thinkingModelKey, currentThinking, beginInputBlock, endInputBlock, rememberPreferredThinking, sendRecordAndWait]);
 
   const requestHistorySnapshotRaw = useCallback(async (timeoutMs = HISTORY_SYNC_TIMEOUT_MS): Promise<{
     response: Json;
@@ -2263,6 +2602,7 @@ export default function App() {
 
   const resyncActiveSession = useCallback(async (clearTranscript = false) => {
     if (clearTranscript) {
+      restoreOnNextHistoryRef.current = true;
       cancelScheduledLiveContextRefresh();
       setHistoryLoading(true);
       // Session restoration changes the transcript, not the project list.
@@ -2279,8 +2619,12 @@ export default function App() {
       clearReaderScrollLock();
     }
     try {
-      const [stateResponse, historyResponse, statsResponse] = await Promise.all([
-        sendRecordAndWait({ type: "get_state" }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS),
+      // Resolve the destination session before applying history. Pi replies to
+      // parallel RPC requests in any order; a history-first reply used the
+      // previous session key and could restore the wrong scroll position.
+      const stateResponse = await sendRecordAndWait({ type: "get_state" }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
+      if (!stateResponse.success) throw new Error(String(stateResponse.error ?? "Pi state sync failed."));
+      const [historyResponse, statsResponse] = await Promise.all([
         requestHistorySnapshot(HISTORY_SYNC_TIMEOUT_MS),
         sendRecordAndWait({ type: "get_session_stats" }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS),
       ]);
@@ -2296,18 +2640,25 @@ export default function App() {
 
   const restorePreferredModel = useCallback(async () => {
     const preferred = preferredModelRef.current;
-    if (!preferred) return;
-    const response = await sendRecordAndWait(
-      { type: "set_model", provider: preferred.provider, modelId: preferred.id },
-      { silent: true },
-      INTERRUPT_SYNC_TIMEOUT_MS,
-    );
-    if (!response.success) console.warn("Could not restore preferred model after session mutation", response.error);
-  }, [sendRecordAndWait]);
+    if (preferred) {
+      const response = await sendRecordAndWait(
+        { type: "set_model", provider: preferred.provider, modelId: preferred.id },
+        { silent: true },
+        INTERRUPT_SYNC_TIMEOUT_MS,
+      );
+      if (!response.success) console.warn("Could not restore preferred model after session mutation", response.error);
+    }
+    if (preferredThinkingRef.current) {
+      await restorePreferredThinking();
+      const state = await sendRecordAndWait({ type: "get_state" }, { silent: true });
+      if (!state.success) console.warn("Could not synchronize restored thinking level", state.error);
+    }
+  }, [restorePreferredThinking, sendRecordAndWait]);
 
   const switchSessionAndResync = useCallback(async (sessionPath: string): Promise<boolean> => {
     const path = sessionPath.trim();
     if (!path) return false;
+    saveVisibleViewport(lastCwd.current || cwd, activeSessionPathRef.current);
     beginInputBlock();
     const id = `mf-switch-${crypto.randomUUID()}`;
     pendingSessionSwitch.current.set(id, path);
@@ -2324,7 +2675,7 @@ export default function App() {
       managedSessionMutationIds.current.delete(id);
       endInputBlock();
     }
-  }, [beginInputBlock, endInputBlock, restorePreferredModel, resyncActiveSession, sendRecordAndWait]);
+  }, [beginInputBlock, cwd, endInputBlock, restorePreferredModel, resyncActiveSession, saveVisibleViewport, sendRecordAndWait]);
 
   const reconcileProviderAbortAfterSettlement = useCallback(async () => {
     beginInputBlock();
@@ -2353,7 +2704,9 @@ export default function App() {
       void historyToTranscript(historySnapshot.records);
 
       const unmatchedCalls = unmatchedToolCallIds(messagesResponse.data?.messages);
-      if (unmatchedCalls.length > 0) {
+      if (unmatchedCalls.length > 0 && incognitoRef.current) {
+        append({ kind: "error", title: "Interrupted tool state", text: "Pi has incomplete tool calls. Automatic fork recovery is disabled in incognito mode. Start a new session if the provider rejects the next prompt." });
+      } else if (unmatchedCalls.length > 0) {
         let recovered = false;
         try {
           const candidatesResponse = await sendRecordAndWait(
@@ -2450,6 +2803,7 @@ export default function App() {
     if (interruptInFlightRef.current) return interruptInFlightRef.current;
     if (!connected || !isStreamingRef.current) return Promise.resolve(true);
 
+    speechPlayer.stopAutomatic();
     interruptCompactionAbortReassertedRef.current = false;
     const operation = (async (): Promise<boolean> => {
       setGenerationStatus("Stopping");
@@ -2465,6 +2819,9 @@ export default function App() {
         console.warn("Could not clear Pi queued messages before abort", error);
       }
 
+      // Some extensions do not pass the run's abort signal to their UI dialog.
+      // Release outstanding requests before waiting for Pi to settle the abort.
+      await Promise.all(extensionPrompts.current.ids.map(id => replyToExtensionPrompt(id, { cancelled: true })));
       const abortResponse = await sendRecordAndWait({ type: "abort" }, { silent: true }, INTERRUPT_ABORT_TIMEOUT_MS);
       if (!abortResponse.success) throw new Error(String(abortResponse.error ?? "Pi rejected the abort request."));
       markRunningRuntimeInterrupted();
@@ -2495,9 +2852,11 @@ export default function App() {
             resetTransientRuntime();
             await invoke("stop_pi").catch(() => {});
             rejectPendingRpcResponses("Pi restarted to stop stalled compaction.");
+            extensionPrompts.current.clear();
+            setExtensionDialog(null);
             await new Promise<void>((resolve) => window.setTimeout(resolve, 150));
 
-            const connectedAgain = await connect(lastCwd.current || cwd);
+            const connectedAgain = await connect(lastCwd.current || cwd, undefined, incognitoRef.current);
             if (!connectedAgain) throw new Error("Could not restart Pi after stalled compaction.");
             if (sessionToRestore) {
               const restored = await switchSessionAndResync(sessionToRestore);
@@ -2549,7 +2908,9 @@ export default function App() {
       }
 
       const unmatchedCalls = unmatchedToolCallIds(messagesResponse.data?.messages);
-      if (unmatchedCalls.length > 0) {
+      if (unmatchedCalls.length > 0 && incognitoRef.current) {
+        append({ kind: "error", title: "Interrupted tool state", text: "Pi has incomplete tool calls. Automatic fork recovery is disabled in incognito mode. Start a new session if the provider rejects the next prompt." });
+      } else if (unmatchedCalls.length > 0) {
         let recovered = false;
         try {
           const candidatesResponse = await sendRecordAndWait({ type: "get_fork_messages" }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
@@ -2590,8 +2951,8 @@ export default function App() {
       flushFrozenTranscriptAtSettle();
       setStreamingState(false);
       setGenerationStatus(null);
+      extensionPrompts.current.clear();
       setExtensionDialog(null);
-      setDialogValue("");
       resetTransientRuntime();
       await refreshSessions(lastCwd.current || cwd);
       return true;
@@ -2607,7 +2968,7 @@ export default function App() {
       interruptCompactionAbortReassertedRef.current = false;
     });
     return operation;
-  }, [activeSessionPath, append, cancelScheduledLiveContextRefresh, connected, cwd, flushFrozenTranscriptAtSettle, refreshSessions, rejectPendingRpcResponses, requestHistorySnapshot, markRunningRuntimeInterrupted, resetTransientRuntime, resyncActiveSession, restorePreferredModel, sendRecord, sendRecordAndWait, setAutoScrollMode, setStreamingState, switchSessionAndResync]);
+  }, [activeSessionPath, append, cancelScheduledLiveContextRefresh, connected, cwd, flushFrozenTranscriptAtSettle, refreshSessions, rejectPendingRpcResponses, requestHistorySnapshot, markRunningRuntimeInterrupted, resetTransientRuntime, resyncActiveSession, restorePreferredModel, replyToExtensionPrompt, sendRecord, sendRecordAndWait, setAutoScrollMode, setStreamingState, switchSessionAndResync]);
 
   useEffect(() => {
     let active = true;
@@ -2676,6 +3037,10 @@ export default function App() {
               inputBlockCountRef.current = 0;
               resetTransientRuntime();
               setConnected(false);
+              if (incognitoRef.current) {
+                itemsRef.current = []; setItems([]); setActiveSessionName(null);
+                composerDraftSetterRef.current("");
+              }
               setHistoryLoading(false);
               frozenTranscriptItemsRef.current = null;
               setFrozenTranscriptItems(null);
@@ -2683,9 +3048,10 @@ export default function App() {
               setBashRunningState(false);
               setInputBlocked(false);
               setGenerationStatus(null);
+              extensionPrompts.current.clear();
               setExtensionDialog(null);
-              setDialogValue("");
               setStatus({});
+              setPiRelease(null);
               setExtensionWidgets({});
               setExtensionNotice(null);
             }
@@ -2697,9 +3063,10 @@ export default function App() {
         }
         cleanups.push(...unlisten);
 
-        const runtime = await invoke<{ cwd: string; approved: boolean } | null>("get_pi_runtime_status").catch(() => null);
+        const runtime = await invoke<{ cwd: string; approved: boolean; incognito?: boolean } | null>("get_pi_runtime_status").catch(() => null);
         if (!active) return;
         if (runtime?.cwd) {
+          setRuntimeIncognito(runtime.incognito === true);
           lastCwd.current = runtime.cwd;
           setCwd(runtime.cwd);
           frozenTranscriptItemsRef.current = null;
@@ -2762,10 +3129,10 @@ export default function App() {
       scheduleReaderScrollLockRestore();
       return;
     }
-    if (isStreamingRef.current && shouldAutoScroll.current) {
+    if (shouldAutoScroll.current) {
       scheduleScrollToBottom();
     }
-  }, [visibleTranscriptItems, extensionDialog, scheduleReaderScrollLockRestore, scheduleScrollToBottom]);
+  }, [visibleTranscriptItems, isStreaming, extensionDialog, scheduleReaderScrollLockRestore, scheduleScrollToBottom]);
 
   useEffect(() => {
     const content = transcriptContentRef.current;
@@ -2779,7 +3146,7 @@ export default function App() {
       // CodeMirror and wrapped Markdown can finish measuring after the React
       // commit. Re-arm the same old-Molten-Forge lerp when that real geometry
       // changes instead of introducing a second scroll-correction strategy.
-      if (isStreamingRef.current && shouldAutoScroll.current) {
+      if (shouldAutoScroll.current) {
         scheduleScrollToBottom();
       }
     });
@@ -2787,6 +3154,7 @@ export default function App() {
     return () => observer.disconnect();
   }, [
     connected,
+    activeSessionPath,
     scheduleReaderScrollLockRestore,
     scheduleScrollToBottom,
     syncScrollToBottomAffordance,
@@ -2794,13 +3162,18 @@ export default function App() {
 
   useEffect(() => {
     const handleDocumentKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || browsedConversationRef.current) return;
       const target = event.target instanceof HTMLElement ? event.target : null;
 
       if (
         keyboardActivatesReaderLayoutInteraction(event.key)
         && target?.closest(READER_LAYOUT_INTERACTION_SELECTOR)
       ) {
+        // Expanding an activity control at the live bottom is not a request to
+        // stop receiving Pi events. Preserve reader ownership only if the
+        // user had actually left the auto-following live frontier.
+        if (shouldKeepLiveFollowOnActivityInteraction(isStreamingRef.current, shouldAutoScroll.current)) return;
+        if (!transcriptRef.current || !chatHasScrollableContent(transcriptRef.current)) return;
         markManualScrollInput(TOUCH_SCROLL_INPUT_MS);
         disableAutoFollow(true);
         holdReaderAnchorThroughLayoutChange();
@@ -2809,13 +3182,16 @@ export default function App() {
 
       if (!keyboardMarksManualScroll(event.key)) return;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable) return;
+      // No scrolling is possible in a new/short chat. Do not freeze its
+      // first Pi tool events due to an Up key or while Settings is visible.
+      if (settingsOpen || !transcriptRef.current || !chatHasScrollableContent(transcriptRef.current)) return;
       clearReaderScrollLock();
       markManualScrollInput(TOUCH_SCROLL_INPUT_MS);
       if (keyboardStopsAutoFollow(event.key)) disableAutoFollow(true);
     };
     document.addEventListener("keydown", handleDocumentKeyDown, { capture: true });
     return () => document.removeEventListener("keydown", handleDocumentKeyDown, { capture: true });
-  }, [clearReaderScrollLock, disableAutoFollow, holdReaderAnchorThroughLayoutChange, markManualScrollInput]);
+  }, [clearReaderScrollLock, disableAutoFollow, holdReaderAnchorThroughLayoutChange, markManualScrollInput, settingsOpen]);
 
   useEffect(() => {
     if (isStreaming && autoScrollEnabled) scheduleScrollToBottom();
@@ -2859,12 +3235,20 @@ export default function App() {
   }, [autoExpandTools]);
 
   useEffect(() => {
+    try { window.localStorage.setItem(TOOL_DESCRIPTIONS_STORAGE_KEY, String(preferToolDescriptions)); } catch {}
+  }, [preferToolDescriptions]);
+
+  useEffect(() => {
     try { window.localStorage.setItem(TIMELINE_MODE_STORAGE_KEY, timelineMode); } catch {}
   }, [timelineMode]);
 
   useEffect(() => {
     try { window.localStorage.setItem(BACKGROUND_COMPLETION_NOTIFICATION_KEY, String(notifyWhenBackground)); } catch {}
   }, [notifyWhenBackground]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem(BACKGROUND_COMPLETION_SOUND_KEY, String(soundWhenBackground)); } catch {}
+  }, [soundWhenBackground]);
 
   const changeBackgroundNotificationSetting = useCallback(async (enabled: boolean) => {
     setNotificationError(null);
@@ -2886,6 +3270,32 @@ export default function App() {
   }, [appFontFamily]);
 
   useEffect(() => {
+    document.documentElement.style.setProperty("--app-letter-spacing", `${appLetterSpacing[appFontFamily]}px`);
+    try { writeAppLetterSpacing(window.localStorage, appLetterSpacing); } catch {}
+  }, [appFontFamily, appLetterSpacing]);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty("--app-chat-font-size", `${appFontSizes[appFontFamily]}px`);
+    try { writeAppFontSizes(window.localStorage, appFontSizes); } catch {}
+  }, [appFontFamily, appFontSizes]);
+
+  useEffect(() => {
+    try { writeUiScale(window.localStorage, uiScale); } catch {}
+    // Native page zoom keeps DOM coordinates and scroll measurements in CSS px.
+    // Debounce dragging so the range control does not constantly move under the pointer.
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        await getCurrentWebview().setZoom(uiScale / 100);
+        if (!cancelled) setUiScaleError(null);
+      } catch (error) {
+        if (!cancelled) setUiScaleError(`Could not apply UI size: ${String(error)}`);
+      }
+    }, 120);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [uiScale]);
+
+  useEffect(() => {
     try { window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(!sidebarVisible)); } catch {}
   }, [sidebarVisible]);
 
@@ -2898,112 +3308,46 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [settingsOpen]);
 
+  // The composer lives in the chat grid's second row. Browser layout owns the
+  // entire dock/mask alignment; no overlap offsets are written to CSS. Keep
+  // only scroll ownership synchronized when its height or viewport changes.
   useLayoutEffect(() => {
-    const pane = chatPaneRef.current;
     const composerWrap = composerWrapRef.current;
-    if (!pane || !composerWrap || (!connected && !switchingFolder)) return;
+    const transcript = transcriptRef.current;
+    if (!composerWrap || !transcript || (!connected && !switchingFolder)) return;
 
     let frame = 0;
-    let lastClearance = Number.parseFloat(
-      pane.style.getPropertyValue("--composer-overlay-clearance"),
-    );
-    if (!Number.isFinite(lastClearance)) lastClearance = 190;
-    let lastFadeInset = Number.parseFloat(pane.style.getPropertyValue("--composer-fade-inset"));
-    if (!Number.isFinite(lastFadeInset)) lastFadeInset = 0;
-
+    let previousGeometry = [transcript.clientWidth, transcript.clientHeight, composerWrap.clientHeight];
     const sync = () => {
-      const transcriptBottom = transcriptRef.current?.getBoundingClientRect().bottom ?? pane.getBoundingClientRect().bottom;
-      const composerTop = composerWrap.getBoundingClientRect().top;
-      const fadeInset = composerFadeInset(transcriptBottom, composerTop);
-      // The 190px minimum clearance can stay unchanged while a short composer
-      // grows. Track its actual top independently so the fade follows it.
-      if (Math.abs(fadeInset - lastFadeInset) >= 1) {
-        lastFadeInset = fadeInset;
-        pane.style.setProperty("--composer-fade-inset", `${fadeInset}px`);
-      }
-      const clearance = composerOverlayClearance(transcriptBottom, composerTop);
-      if (Math.abs(clearance - lastClearance) < 1) {
-        // A theme change may alter the mask/scroll affordance without changing
-        // composer height; keep arrow visibility in sync as well.
-        window.requestAnimationFrame(syncScrollToBottomAffordance);
-        return;
-      }
-
-      // The composer overlays the transcript. Growing it must extend the legal
-      // transcript bottom instead of covering the last message. Preserve the
-      // current scroll owner through that geometry change.
-      if (!shouldAutoScroll.current && !readerScrollLockRef.current) {
-        holdReaderAnchorThroughLayoutChange(240);
-      }
-
-      lastClearance = clearance;
-      pane.style.setProperty("--composer-overlay-clearance", `${clearance}px`);
-
-      if (shouldAutoScroll.current) {
-        scheduleScrollToBottom(true, FORCED_SCROLL_SETTLE_FRAMES);
-      } else {
+      const geometry = [transcript.clientWidth, transcript.clientHeight, composerWrap.clientHeight];
+      if (transcript.clientHeight <= 0 || transcript.clientWidth <= 0) return;
+      const changed = geometry.some((value, index) => value !== previousGeometry[index]);
+      previousGeometry = geometry;
+      // ResizeObserver fires on observation/resume as well as actual resize.
+      // Explicit landings already own forced scroll; real resize uses the normal lerp.
+      if (shouldAutoScroll.current && changed && transcript.clientHeight > 0) {
+        scheduleScrollToBottom(false);
+      } else if (readerScrollLockRef.current) {
         scheduleReaderScrollLockRestore();
       }
-      window.requestAnimationFrame(syncScrollToBottomAffordance);
+      syncScrollToBottomAffordance();
     };
     const scheduleSync = () => {
       if (frame) window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(sync);
     };
-
-    // A restored tall draft needs its real clearance before the first visible
-    // frame. Later growth/shrink is owned by the ResizeObserver below.
-    const transcriptBottom = transcriptRef.current?.getBoundingClientRect().bottom ?? pane.getBoundingClientRect().bottom;
-    const composerTop = composerWrap.getBoundingClientRect().top;
-    const initialClearance = composerOverlayClearance(transcriptBottom, composerTop);
-    lastClearance = initialClearance;
-    pane.style.setProperty("--composer-overlay-clearance", `${initialClearance}px`);
-    lastFadeInset = composerFadeInset(transcriptBottom, composerTop);
-    pane.style.setProperty("--composer-fade-inset", `${lastFadeInset}px`);
-
-    // WebView2 can retain the old composited CSS mask after a color-scheme
-    // change even when measured geometry is identical. Invalidate that layer
-    // synchronously (before paint) so the fade and arrow reflect the current
-    // theme without resetting the transcript or the reader's scroll position.
-    const transcriptForMask = transcriptRef.current;
-    if (transcriptForMask) {
-      transcriptForMask.style.setProperty("mask-image", "none");
-      transcriptForMask.style.setProperty("-webkit-mask-image", "none");
-      void transcriptForMask.offsetHeight;
-      transcriptForMask.style.removeProperty("mask-image");
-      transcriptForMask.style.removeProperty("-webkit-mask-image");
-    }
-
     const observer = new ResizeObserver(scheduleSync);
     observer.observe(composerWrap);
-    observer.observe(pane);
-    // TranscriptView is keyed by session path. Re-observe the new scroll viewport
-    // so the composer fade mask never keeps stale geometry after chat switching.
-    const transcript = transcriptRef.current;
-    if (transcript) observer.observe(transcript);
-    const onWindowGeometryChange = () => {
-      scheduleSync();
-      // A window can gain/lose transcript viewport height while the overlay's
-      // own height remains unchanged. Re-land auto-follow readers at bottom.
-      if (shouldAutoScroll.current) scheduleScrollToBottom(true, FORCED_SCROLL_SETTLE_FRAMES);
-    };
-    // Theme CSS applies without a ResizeObserver notification if dimensions
-    // remain equal. Re-measure after style recalculation (and the next paint).
-    scheduleSync();
-    window.addEventListener("resize", onWindowGeometryChange);
-    window.addEventListener("focus", onWindowGeometryChange);
+    observer.observe(transcript);
+    window.addEventListener("resize", scheduleSync);
     return () => {
-      window.removeEventListener("resize", onWindowGeometryChange);
-      window.removeEventListener("focus", onWindowGeometryChange);
+      window.removeEventListener("resize", scheduleSync);
       observer.disconnect();
       if (frame) window.cancelAnimationFrame(frame);
     };
   }, [
     activeSessionPath,
     connected,
-    resolvedTheme,
-    settingsOpen,
-    holdReaderAnchorThroughLayoutChange,
     scheduleReaderScrollLockRestore,
     scheduleScrollToBottom,
     switchingFolder,
@@ -3140,6 +3484,10 @@ export default function App() {
       const currentScrollTop = transcript.scrollTop;
       lastTranscriptScrollTopRef.current = currentScrollTop;
       syncScrollToBottomAffordance();
+      if (!historyLoading && !reloadViewport && Date.now() - lastViewportSnapshotAtRef.current >= 250) {
+        lastViewportSnapshotAtRef.current = Date.now();
+        saveVisibleViewport(lastCwd.current || cwd, activeSessionPathRef.current);
+      }
       if (shouldAutoScroll.current) return;
 
       const now = Date.now();
@@ -3159,9 +3507,29 @@ export default function App() {
         resumeAutoFollow();
       }
     });
-  }, [resumeAutoFollow, syncScrollToBottomAffordance]);
+  }, [cwd, historyLoading, reloadViewport, resumeAutoFollow, saveVisibleViewport, syncScrollToBottomAffordance]);
 
   const handleTranscriptWheel = useCallback((event: ReactWheelEvent<HTMLElement>) => {
+    // React receives bubbled wheel events from Thinking, tool output and
+    // CodeMirror. If an inner viewport can scroll in this direction, it owns
+    // the wheel: freezing the outer transcript would hide subsequent Pi
+    // activity despite the reader still being at the live chat bottom.
+    const transcript = transcriptRef.current;
+    let element = event.target instanceof Element ? event.target : null;
+    while (element && element !== transcript) {
+      if (element instanceof HTMLElement) {
+        const overflowY = window.getComputedStyle(element).overflowY;
+        if ((overflowY === "auto" || overflowY === "scroll") &&
+          nestedScrollerCanConsumeWheel(element.scrollTop, element.scrollHeight, element.clientHeight, event.deltaY)) {
+          return;
+        }
+      }
+      element = element.parentElement;
+    }
+    // A short transcript may have hundreds of empty pixels below the first
+    // user message yet no scroll range. Wheel gestures there cannot mean
+    // that the reader deliberately left the live conversation.
+    if (!transcript || !chatHasScrollableContent(transcript)) return;
     clearReaderScrollLock();
     markManualScrollInput();
     if (event.deltaY < 0) disableAutoFollow(true);
@@ -3175,6 +3543,7 @@ export default function App() {
     // it. Forward wheel movement to the real transcript instead of creating a
     // narrow dead strip where the chat cannot scroll.
     event.preventDefault();
+    if (!chatHasScrollableContent(transcript)) return;
     clearReaderScrollLock();
     markManualScrollInput();
     if (event.deltaY < 0) disableAutoFollow(true);
@@ -3193,12 +3562,19 @@ export default function App() {
 
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest(READER_LAYOUT_INTERACTION_SELECTOR)) {
+      // Clicking a live Thinking/tool disclosure while following the bottom
+      // must not freeze the visible transcript until agent_settled.
+      if (shouldKeepLiveFollowOnActivityInteraction(isStreamingRef.current, shouldAutoScroll.current)) return;
+      if (!chatHasScrollableContent(transcript)) return;
       markManualScrollInput(TOUCH_SCROLL_INPUT_MS);
       disableAutoFollow(true);
       holdReaderAnchorThroughLayoutChange();
       return;
     }
 
+    // scrollbar-gutter: stable reserves a gutter even when no scrollbar can
+    // move. Clicking that empty space is not manual-reader intent.
+    if (!chatHasScrollableContent(transcript)) return;
     const rect = transcript.getBoundingClientRect();
     if (pointerMarksManualScroll(
       event.pointerType,
@@ -3216,11 +3592,22 @@ export default function App() {
   const applyLoadedHistory = useCallback((records: unknown[]) => {
     const loaded = historyToTranscript(Array.isArray(records) ? records : []);
     const landing = historyLandingPosition(loaded.length);
+    // Pi's get_state is authoritative for the session path, not the old
+    // React render or the loose project-only reload match.
+    const sessionPath = activeSessionPathRef.current;
+    const project = lastCwd.current || cwd;
     const pending = pendingReloadViewportRef.current;
-    const reloading = loaded.length > 0 && pending !== null &&
-      reloadViewportApplies(pending, lastCwd.current || cwd, activeSessionPath);
-    const restoring = Boolean(reloading && pending && !pending.atBottom);
-    const restoreBottom = Boolean(reloading && pending && pending.atBottom);
+    const openingHistory = restoreOnNextHistoryRef.current || itemsRef.current.length === 0;
+    restoreOnNextHistoryRef.current = false;
+    const reloadMatch = !incognitoRef.current && openingHistory && reloadViewportApplies(pending, project, sessionPath) ? pending : null;
+    let saved: ReloadViewport | null = null;
+    if (openingHistory && !incognitoRef.current) {
+      try { saved = readSessionViewport(window.sessionStorage, project, sessionPath); } catch {}
+    }
+    const target = openingHistory && loaded.length > 0 ? (reloadMatch ?? saved) : null;
+    const restoring = Boolean(target && !target.atBottom);
+    const restoreBottom = Boolean(target && target.atBottom);
+    setReloadViewport(restoring ? target : null);
     frozenTranscriptItemsRef.current = null;
     setFrozenTranscriptItems(null);
     cancelAutoFollowMotion();
@@ -3233,7 +3620,7 @@ export default function App() {
     if (restoring) return;
     if (restoreBottom || landing === "bottom") {
       window.requestAnimationFrame(() => scheduleScrollToBottom(true));
-      if (restoreBottom) {
+      if (restoreBottom || (pending && !reloadMatch)) {
         pendingReloadViewportRef.current = null;
         setReloadViewport(null);
         try { clearReloadViewport(window.sessionStorage); } catch {}
@@ -3305,6 +3692,7 @@ export default function App() {
 
         if (record.command === "get_entries") {
           if (responseId && historyRequestIds.current.delete(responseId)) {
+            setBranchNavigation(sessionBranchNavigation(record.data?.entries, record.data?.leafId));
             const records = historyRecordsFromSessionEntries(
               record.data?.entries ?? [],
               record.data?.leafId ?? null,
@@ -3318,6 +3706,7 @@ export default function App() {
 
         if (record.command === "get_messages") {
           if (responseId && historyRequestIds.current.delete(responseId)) {
+            setBranchNavigation(null);
             applyLoadedHistory(record.data?.messages ?? []);
             return;
           }
@@ -3375,19 +3764,23 @@ export default function App() {
         if (record.command === "set_thinking_level") {
           const requested = responseId ? pendingThinkingSet.current.get(responseId) : undefined;
           if (responseId) pendingThinkingSet.current.delete(responseId);
-          if (requested) setCurrentThinking(requested);
-          append({ kind: "system", title: "Thinking", text: requested ? `Set to \`${requested}\`.` : "Thinking level changed." });
+          if (!wasSilent) {
+            append({ kind: "system", title: "Thinking", text: requested ? `Requested \`${requested}\`.` : "Thinking level changed." });
+            if (!requested) void sendRecord({ type: "get_state" }, { silent: true }).catch(() => {});
+          }
           return;
         }
 
         if (record.command === "bash" && record.id) {
           const requestId = String(record.id);
+          if (!directBashCommands.current.has(requestId)) return;
           const id = `bash-${requestId}`;
-          const outputValue = record.data?.output ?? record.data?.stderr ?? record.data?.error ?? "";
+          const outputValue = record.data?.output ?? record.data?.stderr ?? record.data?.error ?? record.error ?? "";
           const output = typeof outputValue === "string" ? outputValue : extractToolResultText(outputValue);
           const command = directBashCommands.current.get(requestId) ?? "";
           directBashCommands.current.delete(requestId);
           setBashRunningState(false);
+          signalBackgroundCompletion(record.success === true && record.data?.cancelled !== true);
           updateItems((current) => {
             const existing = current.find((item) => item.id === id);
             if (existing) return current.map((item) => item.id === id ? {
@@ -3402,7 +3795,7 @@ export default function App() {
             return [...current, {
               id,
               kind: "tool",
-              title: "shell",
+              title: "shell", runtimeRole: "user-shell", runId: null,
               text: "",
               toolInput: command,
               toolOutput: output,
@@ -3429,9 +3822,11 @@ export default function App() {
         }
 
         if (record.command === "set_session_name") {
-          append({ kind: "system", text: "Session name updated." });
-          void sendRecord({ type: "get_state" }, { silent: true });
-          void refreshSessions(lastCwd.current || cwd);
+          if (!wasSilent) {
+            append({ kind: "system", text: "Session name updated." });
+            void sendRecord({ type: "get_state" }, { silent: true });
+            void refreshSessions(lastCwd.current || cwd);
+          }
           return;
         }
 
@@ -3443,7 +3838,12 @@ export default function App() {
             if (!wasSilent) append({ kind: "system", text: "Session switch was cancelled by a Pi extension." });
             return;
           }
-          if (requestedPath) setActiveSessionPath(requestedPath);
+          if (requestedPath) {
+            activeSessionPathRef.current = requestedPath;
+            setActiveSessionPath(requestedPath);
+            activeSessionIdRef.current = null;
+            setActiveSessionId(null);
+          }
           if (managed) return;
           void (async () => {
             try { await resyncActiveSession(true); await restorePreferredModel(); }
@@ -3493,6 +3893,7 @@ export default function App() {
             if (estimate !== null) setPostCompactionContextEstimate(estimate);
             patchItem(activeCompactionId.current, {
               toolOutput: compactionResultSummary(eventBefore, eventAfter),
+              compactionSummary: compactionSummaryText(record.data?.summary),
               state: "done",
             });
           }
@@ -3611,6 +4012,7 @@ export default function App() {
             title: "compact",
             runtimeRole: "session-maintenance",
             toolOutput: detail,
+            compactionSummary: !aborted && !failed ? compactionSummaryText(result.summary) : undefined,
             state: aborted ? "interrupted" : failed ? "error" : "done",
           });
         } else {
@@ -3625,6 +4027,7 @@ export default function App() {
                 ? "Automatic context compaction · overflow recovery"
                 : "Automatic context compaction · context threshold reached",
             toolOutput: detail,
+            compactionSummary: !aborted && !failed ? compactionSummaryText(result.summary) : undefined,
             state: aborted ? "interrupted" : failed ? "error" : "done",
           });
         }
@@ -3678,6 +4081,7 @@ export default function App() {
           title: "compact",
           runtimeRole: "session-maintenance",
           toolOutput: compactionResultSummary(compactionBeforeTokensRef.current, undefined),
+          compactionSummary: compactionSummaryText(record.result?.summary ?? record.summary),
           state: "done",
         });
         activeCompactionId.current = null;
@@ -3703,8 +4107,13 @@ export default function App() {
         return;
 
       case "agent_start":
+        finalSpeechRef.current = null;
+        if (activeRunIdRef.current === null) {
+          activeRunIdRef.current = uid("agent-run");
+          setActiveRunId(activeRunIdRef.current);
+        }
         setActiveRunFirstUserId((current) => current ?? [...itemsRef.current].reverse().find((item) => item.kind === "user")?.id ?? null);
-        agentRunStartedAtRef.current = performance.now();
+        agentRunStartedAtRef.current = preserveAgentRunStart(agentRunStartedAtRef.current, performance.now());
         backgroundRunStartedRef.current = true;
         setStreamingState(true);
         scheduleLiveContextRefresh(true);
@@ -3715,6 +4124,7 @@ export default function App() {
       case "agent_end": {
         const willRetry = Boolean(record.willRetry);
         if (willRetry) {
+          retryRunPendingRef.current = true;
           // message_end arrives before Pi decides whether this failed provider
           // attempt will enter the ordinary auto-retry path. Once agent_end says
           // yes, the Retry block owns presentation of that attempt.
@@ -3737,23 +4147,24 @@ export default function App() {
         const attempt = Number(record.attempt ?? 1);
         const maxAttempts = Number(record.maxAttempts ?? attempt);
         const delayMs = Number(record.delayMs ?? 0);
-        const delay = formatRetryDelay(delayMs);
+        const deadlineMs = retryDeadlineMs(delayMs, Date.now());
         const errorMessage = String(record.errorMessage ?? "Transient provider error.");
-        const statusText = `Retrying ${attempt}/${maxAttempts}${delay ? ` in ${delay}` : ""}`;
-
+        retryRunPendingRef.current = true;
         setStreamingState(true);
-        setGenerationStatus(statusText);
+        setGenerationStatus({ label: `Retrying ${attempt}/${maxAttempts}`, deadlineMs, separator: " in " });
 
         if (activeRetryId.current) {
           patchItem(activeRetryId.current, {
-            title: `Retry ${attempt}/${maxAttempts}${delay ? ` · ${delay}` : ""}`,
+            title: `Retry ${attempt}/${maxAttempts}`,
+            retryDeadlineMs: deadlineMs,
             text: errorMessage,
             state: "running",
           });
         } else {
           activeRetryId.current = append({
             kind: "retry",
-            title: `Retry ${attempt}/${maxAttempts}${delay ? ` · ${delay}` : ""}`,
+            title: `Retry ${attempt}/${maxAttempts}`,
+            retryDeadlineMs: deadlineMs,
             text: errorMessage,
             state: "running",
           });
@@ -3789,7 +4200,9 @@ export default function App() {
 
         activeRetryId.current = null;
         pendingAssistantErrorRef.current = null;
-        setGenerationStatus(success ? "Composing" : "Retry failed");
+        // A delayed successful retry-end can follow resumed tool/assistant
+        // events. Do not overwrite their newer live status.
+        if (!success || id) setGenerationStatus(success ? "Composing" : "Retry failed");
         scheduleScrollToBottom();
         return;
       }
@@ -3798,22 +4211,24 @@ export default function App() {
         const attempt = Number(record.attempt ?? 1);
         const maxAttempts = Number(record.maxAttempts ?? attempt);
         const delayMs = Number(record.delayMs ?? 0);
-        const delay = formatRetryDelay(delayMs);
+        const deadlineMs = retryDeadlineMs(delayMs, Date.now());
         const id = append({
           kind: "retry",
-          title: `Summary retry ${attempt}/${maxAttempts}${delay ? ` · ${delay}` : ""}`,
+          title: `Summary retry ${attempt}/${maxAttempts}`,
+          retryDeadlineMs: deadlineMs,
           text: String(record.errorMessage ?? "Summarization request failed temporarily."),
           state: "running",
         });
         activeSummarizationRetryId.current = id;
         retryNoticeIdsRef.current.add(id);
         setStreamingState(true);
-        setGenerationStatus(`Retrying summary ${attempt}/${maxAttempts}${delay ? ` in ${delay}` : ""}`);
+        setGenerationStatus({ label: `Retrying summary ${attempt}/${maxAttempts}`, deadlineMs, separator: " in " });
         scheduleScrollToBottom();
         return;
       }
 
       case "summarization_retry_attempt_start":
+        if (activeSummarizationRetryId.current) patchItem(activeSummarizationRetryId.current, { retryDeadlineMs: undefined });
         setStreamingState(true);
         setGenerationStatus(record.source === "branchSummary" ? "Retrying branch summary" : "Retrying compaction summary");
         return;
@@ -3833,6 +4248,9 @@ export default function App() {
         return;
 
       case "agent_settled": {
+        extensionPrompts.current.clear();
+        setExtensionDialog(null);
+        retryRunPendingRef.current = false;
         cancelScheduledLiveContextRefresh();
         const providerAbortNeedsReconcile = providerAbortPendingRef.current;
         const startedAt = agentRunStartedAtRef.current;
@@ -3841,7 +4259,8 @@ export default function App() {
           // Timing is per complete Pi run, including tools and retries, not
           // per intermediate assistant message. Keep it on the final reply.
           const durationMs = Math.max(0, performance.now() - startedAt);
-          updateItems((current) => withFinalAssistantDuration(current, durationMs));
+          const runId = activeRunIdRef.current;
+          updateItems((current) => runId === null ? withFinalAssistantDuration(current, durationMs) : withAgentRunDuration(current, runId, durationMs));
         }
 
         if (providerAbortNeedsReconcile) {
@@ -3880,11 +4299,15 @@ export default function App() {
           activeRetryId.current = null;
         }
         retryNoticeIdsRef.current.clear();
+        activeRunIdRef.current = null;
+        setActiveRunId(null);
         const followWasActive = shouldAutoScroll.current;
         flushFrozenTranscriptAtSettle();
         // queue_update owns the queue across turn settlement (follow-ups can remain pending).
 
         if (providerAbortNeedsReconcile) {
+          finalSpeechRef.current = null;
+          speechPlayer.stopAutomatic();
           backgroundRunStartedRef.current = false;
           // Keep the run/input blocked until Pi state, full display history and
           // model-visible history have all been reconciled. A provider abort is
@@ -3899,22 +4322,44 @@ export default function App() {
         }
 
         const hadActiveResponse = backgroundRunStartedRef.current;
+        const spokenFinal = finalSpeechRef.current;
+        finalSpeechRef.current = null;
+        if (spokenFinal && hadActiveResponse && !interruptInFlightRef.current && !browsedConversationRef.current && !settingsOpen && !incognitoRef.current && !document.hidden && document.hasFocus()) {
+          speechModule.autoPlay(spokenFinal, activeSessionIdRef.current ?? activeSessionPathRef.current);
+        }
         backgroundRunStartedRef.current = false;
-        // Desktop notifications are an opt-in and only fire once for a genuine
-        // completion while the native Molten Forge window is not focused.
-        if (notifyWhenBackground && hadActiveResponse && !interruptInFlightRef.current) {
+        // Sound is enabled by default, independently from optional OS toasts.
+        // Pi's agent_settled (not an intermediate turn_end/agent_end) is the
+        // one completion boundary. Never signal for Stop or provider aborts.
+        if ((soundWhenBackground || notifyWhenBackground) && hadActiveResponse && !interruptInFlightRef.current) {
+          const interrupted = Boolean(interruptInFlightRef.current);
+          const readForeground = () => isCompletionForeground(
+            () => getCurrentWindow().isFocused(),
+            () => !document.hidden && document.hasFocus(),
+          );
           void (async () => {
             try {
-              const focused = await getCurrentWindow().isFocused();
-              if (!shouldNotifyForSettledRun({
-                enabled: notifyWhenBackground,
+              const focused = await readForeground();
+              const completion = {
                 started: hadActiveResponse,
-                interrupted: Boolean(interruptInFlightRef.current),
+                interrupted,
                 providerAborted: providerAbortNeedsReconcile,
                 focused,
-              })) return;
-              if (await isPermissionGranted()) {
-                sendNotification({ title: "Molten Forge", body: "Pi has finished responding." });
+              };
+              if (shouldPlayCompletionSound({ ...completion, enabled: soundWhenBackground })) {
+                // Don't wait for sound playback before finishing Pi settlement,
+                // or before dispatching an independently enabled system toast.
+                void playCompletionSound(
+                  () => invoke<boolean>("play_completion_sound"),
+                  playBrowserCompletionSound,
+                ).catch((error) => console.warn("Completion sound unavailable", error));
+              }
+              if (shouldNotifyForSettledRun({ ...completion, enabled: notifyWhenBackground })
+                  && await isPermissionGranted()
+                  && !await readForeground()) {
+                // The dedicated sound preference controls audio, so disable
+                // the toast's own chime to avoid double notifications.
+                sendNotification({ title: "Molten Forge", body: "Pi has finished responding.", silent: true });
               }
             } catch (error) { console.warn("Completion notification unavailable", error); }
           })();
@@ -3924,11 +4369,21 @@ export default function App() {
         // until all final authoritative item patches above have landed, then
         // let the old Molten Forge lerp settle once more if follow stayed active.
         setStreamingState(false);
+        signalBackgroundCompletion(hadActiveResponse && !interruptInFlightRef.current && !providerAbortNeedsReconcile);
         if (followWasActive) {
           window.requestAnimationFrame(() => scheduleScrollToBottom(false));
         }
         resetTransientRuntime();
         void refreshSessions(lastCwd.current || cwd);
+        if (branchRefreshNeededRef.current || branchNavigation) {
+          const settledPath = activeSessionPathRef.current;
+          branchRefreshNeededRef.current = false;
+          void sendRecordAndWait({ type: "get_entries" }, { silent: true }, HISTORY_SYNC_TIMEOUT_MS).then(response => {
+            if (response.success && activeSessionPathRef.current === settledPath && !isStreamingRef.current) {
+              setBranchNavigation(sessionBranchNavigation(response.data?.entries, response.data?.leafId));
+            }
+          }).catch(error => console.warn("Could not refresh Pi branch navigation", error));
+        }
         void sendRecord({ type: "get_state" }, { silent: true }).catch(() => {});
         void sendRecord({ type: "get_session_stats" }, { silent: true }).catch(() => {});
         return;
@@ -3940,17 +4395,34 @@ export default function App() {
           // from its steer/follow-up queues. The initial prompt was already
           // rendered optimistically; queued prompts were not. The event is
           // authoritative for when a queued message becomes a chat turn.
+          const identity = piUserForkIdentity(record.message);
+          const optimisticId = optimisticUserIdRef.current;
+          optimisticUserIdRef.current = null;
           if (userMessageDeliveryRef.current.shouldAppendDeliveredMessage()) {
             const visible = extractVisibleContent(record.message.content);
             const delivered = parseAttachmentPrompt(visible);
             if (delivered.text || delivered.attachments.length) {
-              append({ kind: "user", ...delivered });
-              scheduleScrollToBottom();
+              append({ kind: "user", ...delivered, piUserForkIdentity: identity });
+              // A stale frozen snapshot must not hide a delivered steer in a
+              // short chat. Preserve intentional reader ownership in long chats.
+              const transcript = transcriptRef.current;
+              if (transcript && !chatHasScrollableContent(transcript) &&
+                  (!shouldAutoScroll.current || frozenTranscriptItemsRef.current)) {
+                resumeAutoFollow();
+              } else {
+                scheduleScrollToBottom();
+              }
             }
+          } else if (optimisticId && identity) {
+            patchItem(optimisticId, { piUserForkIdentity: identity });
           }
           return;
         }
         if (record.message?.role === "assistant") {
+          optimisticUserIdRef.current = null;
+          // Once Pi starts responding, an initial user echo that never arrived
+          // must not consume the next delivered steer/follow-up message.
+          userMessageDeliveryRef.current.noteAssistantStarted();
           // A successful reconnect can produce a fresh assistant message before
           // older Pi builds send auto_retry_end. Remove that transient notice;
           // a subsequent failed attempt will create another notice if needed.
@@ -3959,6 +4431,7 @@ export default function App() {
           // after an earlier provider abort (for example through compaction or
           // retry). Do not treat that earlier attempt as the final settlement.
           providerAbortPendingRef.current = false;
+          finalSpeechRef.current = null;
           assistantId.current = null;
           thinkingId.current = null;
           toolCallByContentIndex.current.clear();
@@ -4000,39 +4473,38 @@ export default function App() {
             text: typeof update.content === "string" ? update.content : undefined,
             state: "done",
           });
-        } else if (update?.type === "toolcall_start") {
+        } else if (update?.type === "toolcall_start" || update?.type === "toolcall_delta") {
+          // A resumed tool call proves the provider is no longer waiting to retry.
+          if (activeRetryId.current) dismissRetryNotices();
           if (thinkingId.current && shouldFinalizeThinkingForAssistantEvent(update.type)) patchItem(thinkingId.current, { state: "done" });
           setGenerationStatus("Preparing tool");
-          const toolCallId = String(update.id ?? `stream-${update.contentIndex}`);
-          const toolName = String(update.toolName ?? "tool");
-          const id = `tool-${toolCallId}`;
-          toolCallByContentIndex.current.set(Number(update.contentIndex), toolCallId);
-          toolArgsById.current.set(toolCallId, { toolName, args: {} });
-          updateItems((current) => {
-            const existing = current.find((item) => item.id === id);
-            if (existing) return current.map((item) => item.id === id ? { ...item, title: toolName, state: "running" } : item);
-            return [...current, { id, kind: "tool", title: toolName, text: "", toolInput: "", toolOutput: "", toolCallId, toolBatchId: activeToolBatchId.current ?? undefined, toolExecutionStarted: false, state: "running" }];
-          });
-        } else if (update?.type === "toolcall_delta" && typeof update.delta === "string") {
-          if (thinkingId.current && shouldFinalizeThinkingForAssistantEvent(update.type)) patchItem(thinkingId.current, { state: "done" });
-          setGenerationStatus("Preparing tool");
-          const toolCallId = toolCallByContentIndex.current.get(Number(update.contentIndex));
-          if (toolCallId) patchItem(`tool-${toolCallId}`, (item) => ({ toolInput: (item.toolInput ?? item.text) + update.delta, text: "", state: "running" }));
+          const contentIndex = Number(update.contentIndex);
+          const previousToolCallId = toolCallByContentIndex.current.get(contentIndex);
+          const identity = streamingToolIdentity(record);
+          const batchId = activeToolBatchId.current ?? undefined;
+          const toolCallId = identity.provisional
+            ? previousToolCallId ?? `${identity.id}-${batchId ?? "pending"}` : identity.id;
+          toolCallByContentIndex.current.set(contentIndex, toolCallId);
+          updateItems((current) => upsertStreamingToolInput(current, record, previousToolCallId, toolCallId, batchId));
         } else if (update?.type === "toolcall_end") {
+          // A resumed tool call proves the provider is no longer waiting to retry.
+          if (activeRetryId.current) dismissRetryNotices();
           if (thinkingId.current && shouldFinalizeThinkingForAssistantEvent(update.type)) patchItem(thinkingId.current, { state: "done" });
           setGenerationStatus("Preparing tool");
           const toolCall = update.toolCall ?? {};
-          const toolCallId = String(toolCall.id ?? toolCallByContentIndex.current.get(Number(update.contentIndex)) ?? `stream-${update.contentIndex}`);
+          const previousToolCallId = toolCallByContentIndex.current.get(Number(update.contentIndex));
+          const toolCallId = String(toolCall.id ?? previousToolCallId ?? `stream-${update.contentIndex}`);
           const toolName = String(toolCall.name ?? "tool");
           const args = toolCall.arguments ?? {};
           toolCallByContentIndex.current.set(Number(update.contentIndex), toolCallId);
           toolArgsById.current.set(toolCallId, { toolName, args });
           const id = `tool-${toolCallId}`;
           updateItems((current) => {
+            current = reconcileStreamingToolId(current, previousToolCallId, toolCallId);
             const toolInput = formatToolArgs(toolName, args);
             const existing = current.find((item) => item.id === id);
             const toolDiff = /^edit$/i.test(toolName) ? previewEditDiff(args) : undefined;
-            if (existing) return current.map((item) => item.id === id ? { ...item, title: toolName, text: "", toolInput, toolArgs: args, toolDiff: toolDiff ?? item.toolDiff, toolCallId, toolBatchId: item.toolBatchId ?? activeToolBatchId.current ?? undefined, toolExecutionStarted: item.toolExecutionStarted ?? false, state: "running" } : item);
+            if (existing) return current.map((item) => item.id === id ? { ...item, title: toolName, text: "", toolInput, toolArgs: args, toolDescriptionPreview: undefined, toolDiff: toolDiff ?? item.toolDiff, toolCallId, toolBatchId: item.toolBatchId ?? activeToolBatchId.current ?? undefined, toolExecutionStarted: item.toolExecutionStarted ?? false, state: "running" } : item);
             return [...current, { id, kind: "tool", title: toolName, text: "", toolInput, toolOutput: "", toolArgs: args, toolDiff, toolCallId, toolBatchId: activeToolBatchId.current ?? undefined, toolExecutionStarted: false, state: "running" }];
           });
         }
@@ -4040,19 +4512,50 @@ export default function App() {
       }
 
       case "message_end": {
+        // Custom messages also emit message_start. Append only at the finalized
+        // boundary, using exactly the same visibility rule as saved history.
+        if (record.message?.role === "custom") {
+          const customMessage = visibleExtensionMessage(record.message);
+          if (customMessage) {
+            append(customMessage);
+            scheduleScrollToBottom();
+          }
+          return;
+        }
+        // Pi may defer creating the JSONL file until the first assistant
+        // message. Refresh at message boundaries while it is absent, not
+        // on token deltas and not only at final agent settlement.
+        if (!incognitoRef.current && (record.message?.role === "user" || record.message?.role === "assistant")
+            && !sessions.some(session => isRuntimeSession({ path: activeSessionPathRef.current, id: activeSessionIdRef.current }, session))) {
+          void refreshSessions(lastCwd.current || cwd);
+        }
         if (record.message?.role === "assistant") {
           const providerAbort = isProviderAbortMessage(record.message);
           const abortTerminal = isAssistantAbortTerminal(record.message);
           setGenerationStatus(abortTerminal ? "Interrupted" : "Composing");
           const text = extractText(record.message);
           const assistantMeta = {
-            timestamp: record.message?.timestamp ?? Date.now(),
+            modelRequestId: activeToolBatchId.current ?? uid("model-request"),
+            modelOutputTokens: record.message?.usage?.output,
+            modelStopReason: record.message?.stopReason,
+            timestamp: record.message?.timestamp,
+            state: abortTerminal ? "interrupted" as const : undefined,
             modelDurationMs: validPiModelDurationMs(record.message?.durationMs),
             model: typeof record.message?.model === "string" ? record.message.model : undefined,
             provider: typeof record.message?.provider === "string" ? record.message.provider : undefined,
           };
           if (assistantId.current) patchItem(assistantId.current, { ...(text ? { text } : {}), ...assistantMeta });
-          else if (text) assistantId.current = append({ kind: "assistant", text, ...assistantMeta });
+          else if (text || abortTerminal) assistantId.current = append({ kind: "assistant", text, ...assistantMeta });
+          else {
+            // A tool-only request still has native model metadata. Retain it
+            // on its existing runtime rows, without introducing fake prose.
+            const { state: _state, ...metadata } = assistantMeta;
+            const thought = thinkingId.current;
+            const batch = activeToolBatchId.current;
+            updateItems((current) => current.map((item) =>
+              item.id === thought || (batch && item.kind === "tool" && item.toolBatchId === batch)
+                ? { ...item, ...metadata } : item));
+          }
 
           if (abortTerminal) {
             // A provider-side abort can terminate the assistant message without
@@ -4068,23 +4571,30 @@ export default function App() {
           // Provider failures arrive later as finalized assistant messages. Hold
           // the error until agent_end tells us whether Pi will retry it.
           pendingAssistantErrorRef.current = assistantErrorMessage(record.message);
+          finalSpeechRef.current = finalSpeechCandidate(record.message, assistantId.current);
+          const spokenIntermediate = intermediateSpeechCandidate(record.message, assistantId.current);
+          if (spokenIntermediate && !interruptInFlightRef.current && !browsedConversationRef.current && !settingsOpen && !incognitoRef.current && !document.hidden && document.hasFocus()) {
+            speechModule.autoPlay(spokenIntermediate, activeSessionIdRef.current ?? activeSessionPathRef.current, true);
+          }
         }
         return;
       }
 
       case "tool_execution_start": {
+        // A resumed tool call proves the provider is no longer waiting to retry.
+        if (activeRetryId.current) dismissRetryNotices();
         if (thinkingId.current) patchItem(thinkingId.current, { state: "done" });
         setGenerationStatus("Waiting for tool");
         const toolCallId = String(record.toolCallId);
         const toolName = String(record.toolName ?? "tool");
-        const args = record.args ?? toolArgsById.current.get(toolCallId)?.args ?? {};
+        const args = preserveToolDescriptionArgs(record.args, toolArgsById.current.get(toolCallId)?.args);
         const id = `tool-${toolCallId}`;
         toolArgsById.current.set(toolCallId, { toolName, args });
         updateItems((current) => {
           const toolInput = formatToolArgs(toolName, args);
           const existing = current.find((item) => item.id === id);
           const toolDiff = /^edit$/i.test(toolName) ? previewEditDiff(args) : undefined;
-          if (existing) return current.map((item) => item.id === id ? { ...item, title: toolName, text: "", toolInput, toolArgs: args, toolDiff: toolDiff ?? item.toolDiff, toolCallId, toolBatchId: item.toolBatchId ?? activeToolBatchId.current ?? undefined, toolExecutionStarted: true, state: "running" } : item);
+          if (existing) return current.map((item) => item.id === id ? { ...item, title: toolName, text: "", toolInput, toolArgs: args, toolDescriptionPreview: undefined, toolDiff: toolDiff ?? item.toolDiff, toolCallId, toolBatchId: item.toolBatchId ?? activeToolBatchId.current ?? undefined, toolExecutionStarted: true, state: "running" } : item);
           return [...current, { id, kind: "tool", title: toolName, text: "", toolInput, toolOutput: "", toolArgs: args, toolDiff, toolCallId, toolBatchId: activeToolBatchId.current ?? undefined, toolExecutionStarted: true, state: "running" }];
         });
         return;
@@ -4095,7 +4605,8 @@ export default function App() {
         const id = `tool-${toolCallId}`;
         const meta = toolArgsById.current.get(toolCallId);
         const toolName = String(record.toolName ?? meta?.toolName ?? "tool");
-        const args = record.args ?? meta?.args ?? {};
+        const args = preserveToolDescriptionArgs(record.args, meta?.args);
+        toolArgsById.current.set(toolCallId, { toolName, args });
         const output = extractToolResultText(record.partialResult);
         patchItem(id, (item) => ({
           text: "",
@@ -4138,13 +4649,14 @@ export default function App() {
       }
 
       case "bash_execution_update": {
-        const requestId = String(record.id ?? "direct");
+        const requestId = directShellRequestId(record.id, directBashCommands.current);
+        if (!requestId) return;
         const id = `bash-${requestId}`;
         const command = directBashCommands.current.get(requestId) ?? "";
         updateItems((current) => {
           const existing = current.find((item) => item.id === id);
           if (existing) return current.map((item) => item.id === id ? { ...item, text: "", toolInput: item.toolInput || command, toolOutput: (item.toolOutput ?? item.text) + (record.delta ?? ""), toolExecutionStarted: true } : item);
-          return [...current, { id, kind: "tool", title: "shell", text: "", toolInput: command, toolOutput: record.delta ?? "", toolExecutionStarted: true, state: "running" }];
+          return [...current, { id, kind: "tool", title: "shell", runtimeRole: "user-shell", runId: null, text: "", toolInput: command, toolOutput: record.delta ?? "", toolExecutionStarted: true, state: "running" }];
         });
         return;
       }
@@ -4153,11 +4665,13 @@ export default function App() {
         setPiQueue(normalizePiQueue(record));
         return;
 
-      case "entry_appended":
+      case "entry_appended": {
+        if (record.entry?.type === "custom" && record.entry?.customType === "molten-forge.agent-run.v1") return;
         // Custom/session metadata changed outside the normal assistant stream.
         // Keep the sidebar current without replacing a transcript the user may be reading.
         void refreshSessions(lastCwd.current || cwd);
         return;
+      }
 
       case "session_info_changed":
         setActiveSessionName(typeof record.name === "string" ? record.name : null);
@@ -4169,17 +4683,15 @@ export default function App() {
         return;
 
       case "ui_prompt_start":
-        setGenerationStatus("Waiting for input");
+        if (!interruptInFlightRef.current) setGenerationStatus("Waiting for input");
         return;
 
       case "ui_prompt_end":
-        setExtensionDialog(null);
-        setDialogValue("");
-        setGenerationStatus((current) => current === "Waiting for input" ? (isStreamingRef.current ? "Composing" : null) : current);
+        extensionPrompts.current.end(record);
+        syncExtensionPrompt();
         return;
 
       case "extension_ui_request":
-        if (extensionUiBlocksAgent(record.method)) setGenerationStatus("Waiting for input");
         handleExtensionUi(record);
         return;
 
@@ -4194,23 +4706,26 @@ export default function App() {
   }
 
   function handleExtensionUi(record: Json) {
-    if (["select", "confirm", "input", "editor"].includes(record.method)) {
-      setDialogValue(record.prefill ?? "");
-      setExtensionDialog(record as ExtensionDialog);
+    if (systemPromptRequests.current.capture(record)) return;
+    if (record.method === "setStatus" && record.statusKey === PI_RELEASE_STATUS_KEY) {
+      setPiRelease(parsePiReleaseStatus(record.statusText));
+      return;
+    }
+    const prompt = parseExtensionPrompt(record);
+    if (prompt) {
+      if (extensionPrompts.current.add(prompt)) {
+        syncExtensionPrompt();
+        if (interruptInFlightRef.current) void replyToExtensionPrompt(prompt.id, { cancelled: true });
+      }
       return;
     }
 
     if (record.method === "notify") {
-      const message = typeof record.message === "string" ? record.message : "";
+      const message = typeof record.message === "string" ? extensionUiPlainText(record.message) : "";
       const kind = record.notifyType === "error" || record.notifyType === "warning" ? record.notifyType : "info";
       if (message) setExtensionNotice({ id: String(record.id ?? crypto.randomUUID()), message, kind });
     } else if (record.method === "setStatus") {
-      setStatus((current) => {
-        const next = { ...current };
-        if (record.statusText) next[record.statusKey] = record.statusText;
-        else delete next[record.statusKey];
-        return next;
-      });
+      setStatus((current) => applyExtensionStatus(current, record));
     } else if (record.method === "setTitle" && record.title) {
       document.title = record.title;
     } else if (record.method === "set_editor_text") {
@@ -4218,12 +4733,7 @@ export default function App() {
     } else if (record.method === "setWidget") {
       const update = normalizeExtensionWidget(record);
       if (!update) return;
-      setExtensionWidgets((current) => {
-        const next = { ...current };
-        if (update.lines === null) delete next[update.key];
-        else next[update.key] = { key: update.key, placement: update.placement, lines: update.lines };
-        return next;
-      });
+      setExtensionWidgets((current) => applyExtensionWidget(current, update));
     }
   }
 
@@ -4237,16 +4747,24 @@ export default function App() {
     );
   }
 
-  async function startPiAndSync(workingDirectory: string, useDiffExtension: boolean): Promise<void> {
+  async function startPiAndSync(workingDirectory: string, useDiffExtension: boolean, privateMode = false, toolDescriptions = preferToolDescriptions): Promise<void> {
     const startResult = await invoke<Json>("start_pi", {
       cwd: workingDirectory,
       approve_project: true,
       use_diff_extension: useDiffExtension,
+      use_tool_descriptions: useDiffExtension && toolDescriptions,
+      incognito: privateMode,
     });
     if (typeof startResult?.pid === "number") activePiPidRef.current = startResult.pid;
 
     const ready = await sendRecordAndWait({ type: "get_state" }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
     if (!ready.success) throw new Error(String(ready.error ?? "Pi readiness handshake failed."));
+    if (privateMode && ready.data?.sessionFile) throw new Error("Pi did not start an in-memory session. Incognito startup cancelled.");
+    if (preferredThinkingRef.current && ready.data?.thinkingLevel !== preferredThinkingRef.current) {
+      await restorePreferredThinking(ready.data?.thinkingLevel);
+      const state = await sendRecordAndWait({ type: "get_state" }, { silent: true });
+      if (!state.success) throw new Error(String(state.error ?? "Pi state sync failed."));
+    }
     const responses = await Promise.all([
       sendRecordAndWait({ type: "get_commands" }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS),
       sendRecordAndWait({ type: "get_available_models" }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS),
@@ -4258,7 +4776,8 @@ export default function App() {
     }
   }
 
-  async function connect(workingDirectory = cwd, initialSessions?: SessionInfo[]): Promise<boolean> {
+  async function connect(workingDirectory = cwd, initialSessions?: SessionInfo[], privateMode = false, toolDescriptions = preferToolDescriptions): Promise<boolean> {
+    setRuntimeIncognito(privateMode);
     setConnecting(true);
     setStartupError(null);
     recentPiStderrRef.current = [];
@@ -4266,6 +4785,7 @@ export default function App() {
     try {
       lastCwd.current = workingDirectory;
       setCwd(workingDirectory);
+      restoreOnNextHistoryRef.current = true;
       setHistoryLoading(true);
       setSessionsLoading(true);
       setSessionsError(false);
@@ -4277,7 +4797,7 @@ export default function App() {
       clearReaderScrollLock();
 
       try {
-        await startPiAndSync(workingDirectory, true);
+        await startPiAndSync(workingDirectory, true, privateMode, toolDescriptions);
       } catch (firstError) {
         if (!isEarlyPiProcessExit(firstError)) throw firstError;
 
@@ -4286,14 +4806,14 @@ export default function App() {
         // extension if Pi exits during startup/handshake.
         const extensionStderr = [...recentPiStderrRef.current];
         console.warn(
-          "Pi exited while loading the Molten Forge diff extension; retrying without it.",
+          "Pi exited while loading optional Molten Forge extensions; retrying without them.",
           firstError,
           extensionStderr.join("\n"),
         );
         rejectPendingRpcResponses("Retrying Pi without the optional diff extension.");
         await invoke("stop_pi").catch(() => {});
         recentPiStderrRef.current = [];
-        await startPiAndSync(workingDirectory, false);
+        await startPiAndSync(workingDirectory, false, privateMode, toolDescriptions);
         diffExtensionDisabled = true;
       }
 
@@ -4302,7 +4822,7 @@ export default function App() {
         append({
           kind: "error",
           title: "File diff preview disabled",
-          text: "Pi started successfully, but the optional Molten Forge edit/write diff extension could not be loaded. Chat and tools remain available; Write diff previews and some Edit metadata will fall back to the raw/native Pi view for this session.",
+          text: "Pi started successfully without the optional Molten Forge extensions. Chat and native tools remain available; file diff previews and generated tool descriptions may be unavailable for this session.",
         });
       }
       if (initialSessions) {
@@ -4342,6 +4862,7 @@ export default function App() {
   }
 
   async function disconnect() {
+    if (incognitoRef.current && !window.confirm("Close the incognito session? Its conversation history will be lost.")) return;
     if (isStreamingRef.current && !(await interruptGeneration())) return;
     cancelScheduledLiveContextRefresh();
     if (directBashRunningRef.current) await abortDirectBash().catch((error) => console.warn("Could not abort direct Pi bash before shutdown", error));
@@ -4349,6 +4870,8 @@ export default function App() {
       await invoke("stop_pi");
     } finally {
       rejectPendingRpcResponses("Pi was disconnected.");
+      extensionPrompts.current.clear();
+      setExtensionDialog(null);
       inputBlockCountRef.current = 0;
       directBashCommands.current.clear();
       setInputBlocked(false);
@@ -4360,33 +4883,58 @@ export default function App() {
       setStreamingState(false);
       setGenerationStatus(null);
       setCurrentModel(null);
+      activeSessionPathRef.current = null;
       setActiveSessionPath(null);
+      activeSessionIdRef.current = null;
+      setActiveSessionId(null);
       setActiveSessionName(null);
       setSessionStats(null);
       setPostCompactionContextEstimate(null);
       setContextBreakdown(null);
       setStatus({});
+      setPiRelease(null);
       setExtensionWidgets({});
       setExtensionNotice(null);
     }
   }
 
-  async function restartPi() {
-    if (isStreamingRef.current && !(await interruptGeneration())) return;
-    cancelScheduledLiveContextRefresh();
-    if (directBashRunningRef.current) await abortDirectBash().catch(() => {});
-    let sessionToRestore = activeSessionPath;
-    try {
-      const stateResponse = await sendRecordAndWait({ type: "get_state" }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
-      if (stateResponse.success && typeof stateResponse.data?.sessionFile === "string") sessionToRestore = stateResponse.data.sessionFile;
-    } catch (error) {
-      console.warn("Could not capture active Pi session before reload", error);
+  async function changeToolDescriptions(value: boolean) {
+    if (value === preferToolDescriptions || connecting || switchingFolder || runtimeBusyForNavigation()) return;
+    if (!connected) {
+      preserveChatViewportThroughSettingsChange(() => setPreferToolDescriptions(value));
+      return;
     }
+    try {
+      await restartPi(value);
+    } catch (error) {
+      setExtensionNotice({ id: crypto.randomUUID(), kind: "error", message: `Could not reload Pi: ${String(error)}` });
+    }
+  }
 
+  async function restartPi(nextToolDescriptions?: boolean) {
+    if (!connected || inputBlockCountRef.current > 0 || connecting || switchingFolder) return;
+    if (incognitoRef.current && !window.confirm("Restart Pi and discard the incognito conversation?")) return;
+    if (isStreamingRef.current && !(await interruptGeneration())) return;
     beginInputBlock();
     try {
+      saveVisibleViewport(lastCwd.current || cwd, activeSessionPathRef.current);
+      // Commit only after the restart guards and incognito confirmation pass.
+      // Pass the requested value explicitly: React state may still be stale
+      // in this async restart's render closure when Pi starts again.
+      if (nextToolDescriptions !== undefined) setPreferToolDescriptions(nextToolDescriptions);
+      cancelScheduledLiveContextRefresh();
+      if (directBashRunningRef.current) await abortDirectBash().catch(() => {});
+      let sessionToRestore = activeSessionPath;
+      try {
+        const stateResponse = await sendRecordAndWait({ type: "get_state" }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
+        if (stateResponse.success && typeof stateResponse.data?.sessionFile === "string") sessionToRestore = stateResponse.data.sessionFile;
+      } catch (error) {
+        console.warn("Could not capture active Pi session before reload", error);
+      }
       await invoke("stop_pi").catch(() => {});
       rejectPendingRpcResponses("Pi restarted.");
+      extensionPrompts.current.clear();
+      setExtensionDialog(null);
       setConnected(false);
       frozenTranscriptItemsRef.current = null;
       setFrozenTranscriptItems(null);
@@ -4394,16 +4942,18 @@ export default function App() {
       setBashRunningState(false);
       setGenerationStatus(null);
       await new Promise((resolve) => setTimeout(resolve, 150));
-      const connectedAgain = await connect(lastCwd.current || cwd);
+      const connectedAgain = await connect(lastCwd.current || cwd, undefined, incognitoRef.current, nextToolDescriptions ?? preferToolDescriptions);
       if (connectedAgain && sessionToRestore) await switchSessionAndResync(sessionToRestore);
+      if (connectedAgain) void invoke<string>("check_pi").then(setPiVersion).catch(() => {});
     } finally {
       endInputBlock();
     }
   }
 
-  async function switchToProject(selected: string, targetSession?: SessionInfo, fresh = false) {
-    if (!selected.trim() || projectSwitchInFlightRef.current ||
-      (!fresh && connected && projectKeyForSidebar(selected) === projectKeyForSidebar(cwd))) return;
+  async function switchToProject(selected: string, targetSession?: SessionInfo, fresh = false, privateMode = false) {
+    if (!selected.trim() || projectSwitchInFlightRef.current || inputBlockCountRef.current > 0 ||
+      (!fresh && !targetSession && !incognitoRef.current && connected && projectKeyForSidebar(selected) === projectKeyForSidebar(cwd))) return;
+    if (incognitoRef.current && connected && !window.confirm("Leave the incognito session? Its conversation history will be discarded.")) return;
     projectSwitchInFlightRef.current = true;
     await executeProjectSwitch(
       {
@@ -4420,6 +4970,8 @@ export default function App() {
           confirmStop: () => window.confirm("Pi is still working. Stop the current operation and switch projects?"),
           listSessions: (project) => invoke<SessionInfo[]>("list_sessions", { cwd: project }),
           beginSwitch: () => {
+            setConversationBrowser(null);
+            saveVisibleViewport(lastCwd.current || cwd, activeSessionPathRef.current);
             setMissingProjectPath(null);
             setStartupError(null);
             // Selecting a chat never changes session ordering by activity.
@@ -4448,13 +5000,18 @@ export default function App() {
         stopPi: async () => { await invoke("stop_pi"); },
         resetAfterStop: () => {
           rejectPendingRpcResponses("Pi working directory changed.");
+          extensionPrompts.current.clear();
+          setExtensionDialog(null);
           frozenTranscriptItemsRef.current = null;
           setFrozenTranscriptItems(null);
           setStreamingState(false);
           setBashRunningState(false);
           setGenerationStatus(null);
           setCurrentModel(null);
+          activeSessionPathRef.current = null;
           setActiveSessionPath(null);
+          activeSessionIdRef.current = null;
+          setActiveSessionId(null);
           setActiveSessionName(null);
           setSessionStats(null);
           setPostCompactionContextEstimate(null);
@@ -4464,7 +5021,7 @@ export default function App() {
           setSessions([]);
         },
         setDirectory: setCwd,
-        connect,
+        connect: (path, initial) => connect(path, initial, privateMode),
         syncFreshSession: async () => {
           await resyncActiveSession(true);
           await restorePreferredModel();
@@ -4499,7 +5056,7 @@ export default function App() {
 
   async function newSessionInProject(project: string) {
     if (projectSwitchInFlightRef.current) return;
-    if (connected && projectKeyForSidebar(project) === projectKeyForSidebar(cwd)) {
+    if (connected && !incognitoRef.current && projectKeyForSidebar(project) === projectKeyForSidebar(cwd)) {
       try {
         await startNewSession();
       } catch (error) {
@@ -4521,47 +5078,216 @@ export default function App() {
     }
   }
 
-  async function openSession(session: SessionInfo) {
-    if (isStreamingRef.current || directBashRunningRef.current || inputBlocked || session.path === activeSessionPath) return;
-    frozenTranscriptItemsRef.current = null;
-    setFrozenTranscriptItems(null);
-    setAutoScrollMode(true);
-    clearReaderScrollLock();
+  function runtimeBusyForNavigation() {
+    return isStreamingRef.current || directBashRunningRef.current || inputBlockCountRef.current > 0 || Boolean(extensionPrompts.current.current) || projectSwitchInFlightRef.current;
+  }
+
+  async function browseProject(project: string) {
+    if (projectKeyForSidebar(project) === projectKeyForSidebar(lastCwd.current || cwd)) {
+      setConversationBrowser(null);
+      return;
+    }
+    const prior = browsedConversationRef.current;
+    const selectedPath = prior && projectKeyForSidebar(prior.cwd) === projectKeyForSidebar(project) ? prior.session?.path : undefined;
+    setConversationBrowser({ cwd: project, session: null, sessions: [], loading: true, error: null });
+    const request = browseRequestRef.current;
     try {
+      const result = sortSessionsByActivity(await invoke<SessionInfo[]>("list_sessions", { cwd: project }));
+      if (request !== browseRequestRef.current) return;
+      setConversationBrowser({ cwd: project, session: result.find(session => selectedPath && sessionPathKey(session.path) === sessionPathKey(selectedPath)) ?? result[0] ?? null, sessions: result, loading: false, error: null });
+    } catch (error) {
+      if (request !== browseRequestRef.current) return;
+      setConversationBrowser({ cwd: project, session: null, sessions: [], loading: false, error: String(error) });
+    }
+  }
+
+  async function selectProject(project: string) {
+    if (switchingFolder || projectSwitchInFlightRef.current || (inputBlockCountRef.current > 0 && !isStreamingRef.current && !directBashRunningRef.current)) return;
+    if (connected && runtimeBusyForNavigation()) { await browseProject(project); return; }
+    if (browsedConversationRef.current && projectKeyForSidebar(project) === projectKeyForSidebar(cwd)) {
+      setConversationBrowser(null); return;
+    }
+    await switchToProject(project);
+  }
+
+  async function openSession(session: SessionInfo, directory = browsedConversationRef.current?.cwd ?? cwd) {
+    if (!connected || switchingFolder || projectSwitchInFlightRef.current) return;
+    const navigation = conversationNavigation({ cwd: lastCwd.current || cwd, path: incognitoRef.current ? null : activeSessionPathRef.current, id: incognitoRef.current ? null : activeSessionIdRef.current, busy: runtimeBusyForNavigation() }, { cwd: directory, path: session.path, id: session.id });
+    if (navigation === "return") { setConversationBrowser(null); return; }
+    if (inputBlockCountRef.current > 0 && !isStreamingRef.current && !directBashRunningRef.current) return;
+    if (navigation === "preview") {
+      const previous = browsedConversationRef.current;
+      const sameProject = projectKeyForSidebar(directory) === projectKeyForSidebar(cwd);
+      setConversationBrowser({ cwd: directory, session, sessions: sameProject ? null : previous?.sessions ?? [session], loading: false, error: null });
+      return;
+    }
+    // Reserve the destination's trailing status before disabling its actions.
+    // The active session path is still the source until Pi confirms the switch.
+    setLoadingSessionPath(session.path);
+    try {
+      if (incognitoRef.current || projectKeyForSidebar(directory) !== projectKeyForSidebar(cwd)) {
+        await switchToProject(directory, session); return;
+      }
+      setConversationBrowser(null);
+      // switchSessionAndResync snapshots the OLD viewport before loading the next
+      // one. Do not mark it atBottom first: that destroys the reader's position.
+      frozenTranscriptItemsRef.current = null;
+      setFrozenTranscriptItems(null);
+      clearReaderScrollLock();
       const switched = await switchSessionAndResync(session.path);
       if (switched) saveProjectSelection(cwd, session.path);
       else append({ kind: "system", text: "Session switch was cancelled by a Pi extension." });
     } catch (error) {
       append({ kind: "error", text: `Could not switch Pi session: ${String(error)}` });
+    } finally {
+      setLoadingSessionPath(null);
     }
   }
 
-  async function startNewSession() {
-    if (isStreamingRef.current || directBashRunningRef.current || inputBlocked) return;
+  async function renameSidebarSession(session: SessionInfo, name: string) {
+    if (incognitoRef.current || !connected || isStreamingRef.current || directBashRunningRef.current || inputBlockCountRef.current > 0 || !name.trim()) return;
+    const original = activeSessionPathRef.current;
+    const isActive = original !== null && sessionPathKey(original) === sessionPathKey(session.path);
+    beginInputBlock();
+    let switched = false;
+    let originalLeaf: string | null = null;
+    const mutate = async (type: "switch_session" | "new_session", sessionPath?: string) => {
+      const id = `mf-sidebar-rename-${crypto.randomUUID()}`;
+      managedSessionMutationIds.current.add(id);
+      try {
+        const result = await sendRecordAndWait({ id, type, ...(sessionPath ? { sessionPath } : {}) }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
+        if (!result.success || result.data?.cancelled) throw new Error(String(result.error ?? "Pi cancelled session change."));
+      } finally { managedSessionMutationIds.current.delete(id); }
+    };
+    try {
+      if (!isActive) {
+        if (original && branchNavigation) {
+          const snapshot = await requestHistorySnapshotRaw();
+          originalLeaf = typeof snapshot.response.data?.leafId === "string" ? snapshot.response.data.leafId : null;
+        }
+        saveVisibleViewport(lastCwd.current || cwd, original);
+        await mutate("switch_session", session.path);
+        switched = true;
+      }
+      const result = await sendRecordAndWait({ type: "set_session_name", name: name.trim() }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
+      if (!result.success) throw new Error(String(result.error ?? "Pi rejected the name."));
+    } catch (error) {
+      setExtensionNotice({ id: crypto.randomUUID(), kind: "error", message: `Could not rename: ${String(error)}` });
+    } finally {
+      try {
+        if (switched) {
+          await mutate(original ? "switch_session" : "new_session", original ?? undefined);
+          if (original && originalLeaf) {
+            const restored = await requestHistorySnapshotRaw();
+            if (restored.response.data?.leafId !== originalLeaf) await navigatePiTree(originalLeaf, originalLeaf, original);
+          }
+          await resyncActiveSession(true);
+        } else {
+          const state = await sendRecordAndWait({ type: "get_state" }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
+          if (!state.success) throw new Error(String(state.error ?? "Pi state sync failed."));
+          if (isActive && branchNavigation) {
+            const snapshot = await requestHistorySnapshotRaw();
+            if (snapshot.response.success) setBranchNavigation(sessionBranchNavigation(snapshot.response.data?.entries, snapshot.response.data?.leafId));
+          }
+          await refreshSessions(lastCwd.current || cwd);
+        }
+      } catch (error) {
+        try { await resyncActiveSession(true); } catch {}
+        setExtensionNotice({ id: crypto.randomUUID(), kind: "error", message: `Could not restore session after rename: ${String(error)}` });
+      } finally { endInputBlock(); }
+    }
+  }
+
+  async function renameCurrentSession(name: string) {
+    if (incognitoRef.current || !connected || isStreamingRef.current || directBashRunningRef.current || inputBlockCountRef.current > 0 || !name.trim()) return;
+    if (activeSession) { await renameSidebarSession(activeSession, name); return; }
+    beginInputBlock();
+    try {
+      const response = await sendRecordAndWait({ type: "set_session_name", name: name.trim() }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
+      if (!response.success) throw new Error(String(response.error ?? "Pi rejected the name."));
+      await sendRecordAndWait({ type: "get_state" }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
+      await refreshSessions(lastCwd.current || cwd);
+    } catch (error) { setExtensionNotice({ id: crypto.randomUUID(), kind: "error", message: `Could not rename: ${String(error)}` }); }
+    finally { endInputBlock(); }
+  }
+
+  async function deleteSidebarSession(session: SessionInfo) {
+    if (!connected || browsedConversationRef.current || isStreamingRef.current || directBashRunningRef.current || inputBlockCountRef.current > 0) return;
+    if (!window.confirm(`Permanently delete “${session.name || session.firstMessage || "New session"}”? Its forks will be kept. This cannot be undone.`)) return;
+    beginInputBlock();
+    let switching = false;
+    const directory = lastCwd.current || cwd;
+    try {
+      const deleted = await deleteIdleSession(session, {
+        getState: async () => {
+          const state = await sendRecordAndWait({ type: "get_state" }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
+          if (!state.success) throw new Error(String(state.error ?? "Pi state sync failed."));
+          return state.data;
+        },
+        createFreshSession: async () => {
+          switching = true;
+          return createNewSessionAndResync();
+        },
+        remove: async (activeSessionPath) => {
+          await invoke("delete_session", { path: session.path, cwd: directory, activeSessionPath });
+        },
+      });
+      if (deleted) await refreshSessions(directory);
+      else setExtensionNotice({ id: crypto.randomUUID(), kind: "error", message: "Pi cancelled the new session; nothing was deleted." });
+    } catch (error) {
+      if (switching) {
+        try { await resyncActiveSession(true); } catch (syncError) { console.warn("Could not resynchronize Pi after deletion failed", syncError); }
+      }
+      setExtensionNotice({ id: crypto.randomUUID(), kind: "error", message: `Could not delete: ${String(error)}` });
+    } finally { endInputBlock(); }
+  }
+
+  // Shared by New session and Delete active session. Caller owns the input block.
+  async function createNewSessionAndResync(): Promise<boolean> {
+    saveVisibleViewport(lastCwd.current || cwd, activeSessionPathRef.current);
     frozenTranscriptItemsRef.current = null;
     setFrozenTranscriptItems(null);
     setAutoScrollMode(true);
     clearReaderScrollLock();
-    beginInputBlock();
     const id = `mf-new-${crypto.randomUUID()}`;
     managedSessionMutationIds.current.add(id);
     try {
       const response = await sendRecordAndWait({ id, type: "new_session" }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
       if (!response.success) throw new Error(String(response.error ?? "Pi rejected new_session."));
-      if (response.data?.cancelled) return;
+      if (response.data?.cancelled) return false;
       await resyncActiveSession(true);
       await restorePreferredModel();
+      return true;
     } finally {
       managedSessionMutationIds.current.delete(id);
-      endInputBlock();
     }
   }
 
-  async function forkSession(entryId: string) {
+  async function startNewSession() {
+    if (isStreamingRef.current || directBashRunningRef.current || inputBlocked) return;
+    if (incognitoRef.current) { await switchToProject(cwd, undefined, true); return; }
+    beginInputBlock();
+    try { await createNewSessionAndResync(); }
+    finally { endInputBlock(); }
+  }
+
+  async function forkSession(target: string | TranscriptItem) {
+    if (!connected || incognitoRef.current || browsedConversationRef.current || isStreamingRef.current || directBashRunningRef.current || inputBlockCountRef.current > 0) return;
+    const previousSession = activeSessionPathRef.current;
+    saveVisibleViewport(lastCwd.current || cwd, activeSessionPathRef.current);
     beginInputBlock();
     const id = `mf-fork-${crypto.randomUUID()}`;
     managedSessionMutationIds.current.add(id);
     try {
+      let entryId = typeof target === "string" ? target : target.entryId;
+      if (!entryId && typeof target !== "string" && target.piUserForkIdentity) {
+        const history = await requestHistorySnapshotRaw();
+        if (!history.response.success || activeSessionPathRef.current !== previousSession || isStreamingRef.current) {
+          throw new Error("Could not verify the active Pi session for Fork.");
+        }
+        entryId = userForkEntryId(history.records, target.piUserForkIdentity) ?? undefined;
+      }
+      if (!entryId) throw new Error("Could not uniquely locate this user message in Pi history.");
       const response = await sendRecordAndWait({ id, type: "fork", entryId }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
       if (!response.success) throw new Error(String(response.error ?? "Pi rejected fork."));
       if (response.data?.cancelled) return;
@@ -4574,7 +5300,127 @@ export default function App() {
     }
   }
 
+  async function navigatePiTree(entryId: string, expectedLeaf: string | null, expectedSession: string) {
+    if (!commands.some(command => command.name === TREE_NAVIGATION_COMMAND && command.source === "extension")) throw new Error("Pi tree navigation is unavailable.");
+    const response = await sendRecordAndWait({ type: "prompt", message: `/${TREE_NAVIGATION_COMMAND} ${entryId}` }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
+    if (!response.success || response.data?.disposition !== "handled") throw new Error(String(response.error ?? "Pi did not handle tree navigation."));
+    const state = await sendRecordAndWait({ type: "get_state" }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
+    if (!state.success || state.data?.sessionFile !== expectedSession) throw new Error("Pi did not stay in the same session.");
+    const history = await requestHistorySnapshotRaw();
+    if (!history.response.success || !Array.isArray(history.response.data?.entries) || (history.response.data?.leafId ?? null) !== expectedLeaf) {
+      throw new Error("Pi did not navigate to the expected tree position.");
+    }
+  }
+
+  async function regenerateLastResponse() {
+    if (!connected || isStreamingRef.current || directBashRunningRef.current || inputBlockCountRef.current > 0) return;
+    if (!window.confirm("Regenerate the last response in this conversation? Pi will preserve the previous branch. Tools may run again; filesystem changes will not be undone.")) return;
+    beginInputBlock();
+    let originalLeaf: string | null = null;
+    let originalSession: string | null = null;
+    try {
+      const history = await requestHistorySnapshotRaw();
+      const prompt = history.response.success ? latestRegenerationPrompt(history.records) : null;
+      const session = activeSessionPathRef.current;
+      const entry = prompt && Array.isArray(history.response.data?.entries) ? history.response.data.entries.find((item: Json) => item.id === prompt.entryId) : null;
+      if (!prompt || !entry || !session) throw new Error("No replayable last user prompt with a Pi session entry was found.");
+      originalSession = session;
+      originalLeaf = typeof history.response.data?.leafId === "string" ? history.response.data.leafId : null;
+      saveVisibleViewport(lastCwd.current || cwd, session);
+      // Pi's native navigation to a user entry lands immediately before it.
+      await navigatePiTree(prompt.entryId, entry.parentId ?? null, session);
+      await resyncActiveSession(true);
+      await restorePreferredModel();
+      armExplicitBottomFollow();
+      branchRefreshNeededRef.current = true;
+      userMessageDeliveryRef.current.reset();
+      setStreamingState(true);
+      setGenerationStatus("Submitting");
+      const accepted = await sendRecordAndWait({ type: "prompt", message: prompt.message, ...(prompt.images.length ? { images: prompt.images } : {}) }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
+      if (!accepted.success) throw new Error(String(accepted.error ?? "Pi rejected regenerated prompt."));
+    } catch (error) {
+      try {
+        const state = await sendRecordAndWait({ type: "get_state" }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
+        if (state.success && !piRuntimeSnapshot(state.data).busy) {
+          if (originalSession && originalLeaf && state.data?.sessionFile === originalSession) {
+            const actual = await requestHistorySnapshotRaw();
+            if (actual.response.success && actual.response.data?.leafId !== originalLeaf) {
+              try { await navigatePiTree(originalLeaf, originalLeaf, originalSession); } catch (restoreError) { console.warn("Pi could not restore the previous branch", restoreError); }
+            }
+          }
+          await resyncActiveSession(true);
+        }
+      } catch {}
+      setExtensionNotice({ id: crypto.randomUUID(), kind: "error", message: `Could not regenerate: ${String(error)}` });
+    } finally { endInputBlock(); }
+  }
+
+  async function switchResponseBranch(entryId: string) {
+    if (!connected || isStreamingRef.current || directBashRunningRef.current || inputBlockCountRef.current > 0) return;
+    const session = activeSessionPathRef.current;
+    if (!session) return;
+    beginInputBlock();
+    try {
+      const history = await requestHistorySnapshotRaw();
+      const options = sessionBranchNavigation(history.response.data?.entries, history.response.data?.leafId);
+      if (!options?.targets.includes(entryId)) throw new Error("The selected Pi branch is no longer available.");
+      await navigatePiTree(entryId, entryId, session);
+      await resyncActiveSession(true);
+    } catch (error) {
+      try { await resyncActiveSession(true); } catch {}
+      setExtensionNotice({ id: crypto.randomUUID(), kind: "error", message: `Could not switch branch: ${String(error)}` });
+    } finally { endInputBlock(); }
+  }
+
+  async function forkFromAssistant(item: TranscriptItem) {
+    if (item.kind !== "assistant") return;
+    if (!connected || incognitoRef.current || browsedConversationRef.current || isStreamingRef.current || directBashRunningRef.current || inputBlockCountRef.current > 0) return;
+    if (!commands.some((command) => command.name === ASSISTANT_FORK_COMMAND && command.source === "extension")) {
+      throw new Error("The bundled Pi message-fork extension is unavailable.");
+    }
+    const previousSessionFile = activeSessionPathRef.current;
+    saveVisibleViewport(lastCwd.current || cwd, previousSessionFile);
+    beginInputBlock();
+    const id = `mf-fork-assistant-${crypto.randomUUID()}`;
+    managedSessionMutationIds.current.add(id);
+    try {
+      // Pi does not attach session-entry IDs to streaming message_end events.
+      // Resolve the selected response only when Fork is clicked, without
+      // rehydrating the transcript or moving the reader's scroll position.
+      let entryId = item.entryId;
+      if (!entryId) {
+        const history = await requestHistorySnapshotRaw();
+        if (!history.response.success || activeSessionPathRef.current !== previousSessionFile || isStreamingRef.current) {
+          throw new Error("Could not verify the active Pi session for Fork.");
+        }
+        entryId = assistantForkEntryId(history.records, item) ?? undefined;
+        if (!entryId) throw new Error("Could not uniquely locate this message in Pi history. Reopen the conversation and try again.");
+      }
+      const response = await sendRecordAndWait(
+        { id, type: "prompt", message: `/${ASSISTANT_FORK_COMMAND} ${entryId}` },
+        { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS,
+      );
+      if (!response.success || response.data?.disposition !== "handled") {
+        throw new Error(String(response.error ?? "Pi did not handle the message fork command."));
+      }
+      // Unlike Pi's user-only RPC fork, an extension command acknowledges the
+      // prompt separately. Confirm that Pi actually changed sessions.
+      const stateResponse = await sendRecordAndWait({ type: "get_state" }, { silent: true }, INTERRUPT_SYNC_TIMEOUT_MS);
+      if (!stateResponse.success) throw new Error(String(stateResponse.error ?? "Could not verify message fork."));
+      const nextSessionFile = typeof stateResponse.data?.sessionFile === "string" ? stateResponse.data.sessionFile : null;
+      if (!nextSessionFile || nextSessionFile === previousSessionFile) {
+        throw new Error("Pi did not create the fork (it may have been cancelled by an extension).");
+      }
+      await resyncActiveSession(true);
+      await restorePreferredModel();
+    } finally {
+      managedSessionMutationIds.current.delete(id);
+      endInputBlock();
+    }
+  }
+
   async function cloneSession() {
+    saveVisibleViewport(lastCwd.current || cwd, activeSessionPathRef.current);
     beginInputBlock();
     const id = `mf-clone-${crypto.randomUUID()}`;
     managedSessionMutationIds.current.add(id);
@@ -4599,6 +5445,8 @@ export default function App() {
     setBashRunningState(true);
     const id = `mf-bash-${crypto.randomUUID()}`;
     directBashCommands.current.set(id, shellCommand);
+    const itemId = `bash-${id}`;
+    append({ id: itemId, kind: "tool", title: "shell", runtimeRole: "user-shell", runId: null, text: "", toolInput: shellCommand, toolExecutionStarted: true, state: "running" });
     try {
       const response = await sendRecordAndWait(
         { id, type: "bash", command: shellCommand, ...(excludeFromContext ? { excludeFromContext: true } : {}) },
@@ -4606,6 +5454,9 @@ export default function App() {
         24 * 60 * 60 * 1000,
       );
       if (!response.success) throw new Error(String(response.error ?? "Pi rejected bash."));
+    } catch (error) {
+      patchItem(itemId, item => ({ state: item.state === "interrupted" ? "interrupted" : "error", toolOutput: item.toolOutput || String(error) }));
+      throw error;
     } finally {
       directBashCommands.current.delete(id);
       setBashRunningState(false);
@@ -4632,7 +5483,7 @@ export default function App() {
     if (isStreamingRef.current || directBashRunningRef.current || inputBlockCountRef.current > 0) return;
     armExplicitBottomFollow();
     userMessageDeliveryRef.current.noteLocallyRenderedPrompt();
-    append({ kind: "user", text: raw, attachments });
+    optimisticUserIdRef.current = append({ kind: "user", text: raw, attachments });
     setStreamingState(true);
     setGenerationStatus("Submitting");
     try {
@@ -4645,6 +5496,7 @@ export default function App() {
       }
     } catch (error) {
       userMessageDeliveryRef.current.reset();
+      optimisticUserIdRef.current = null;
       flushFrozenTranscriptAtSettle();
       setStreamingState(false);
       setGenerationStatus(null);
@@ -4655,9 +5507,13 @@ export default function App() {
 
   async function submitRaw(rawValue: string, attachments: ManagedAttachment[] = [], deliveryMode: QueueDelivery = "steer") {
     const raw = rawValue.trim();
-    if ((!raw && !attachments.length) || !connected) return;
+    if ((!raw && !attachments.length) || !connected || browsedConversationRef.current) return false;
     if (raw === "/abort") { await interruptGeneration(); return; }
-    if (directBashRunningRef.current || inputBlockCountRef.current > 0) return false;
+    if (incognitoRef.current && /^\/(?:fork|clone|resume|export|name|mf-fork-at|mf-tree-at)(?:\s|$)/i.test(raw)) {
+      setExtensionNotice({ id: crypto.randomUUID(), kind: "warning", message: "This command is unavailable in incognito mode. Open a saved conversation to use it." });
+      return false;
+    }
+    if (directBashRunningRef.current || inputBlockCountRef.current > 0 || extensionPrompts.current.current) return false;
     if (isStreamingRef.current) {
       try {
         // Pi is the source of truth for queuing and for user-message rendering.
@@ -4712,18 +5568,30 @@ export default function App() {
       case "model": {
         if (!args) { await sendRecordAndWait({ type: "get_available_models" }); return; }
         const match = findModelMatch(models, args);
-        if (match) { await sendRecordAndWait(createSetModelRecord(match)); return; }
         const slash = args.indexOf("/");
-        if (slash <= 0 || slash === args.length - 1) { append({ kind: "error", text: "Use `/model provider/model-id`, or run `/model` to see the exact configured IDs." }); return; }
-        await sendRecordAndWait(createSetModelRecord({ provider: args.slice(0, slash), id: args.slice(slash + 1) }));
+        if (!match && (slash <= 0 || slash === args.length - 1)) { append({ kind: "error", text: "Use `/model provider/model-id`, or run `/model` to see the exact configured IDs." }); return; }
+        beginInputBlock();
+        try {
+          const response = await sendRecordAndWait(createSetModelRecord(match ?? { provider: args.slice(0, slash), id: args.slice(slash + 1) }));
+          if (response.success) {
+            await restorePreferredThinking();
+            await sendRecordAndWait({ type: "get_state" }, { silent: true });
+          }
+        } finally { endInputBlock(); }
         return;
       }
       case "thinking": {
         if (!args) { await sendRecordAndWait({ type: "get_available_thinking_levels" }); return; }
         const id = `mf-thinking-${crypto.randomUUID()}`;
         pendingThinkingSet.current.set(id, args);
-        try { await sendRecordAndWait({ id, type: "set_thinking_level", level: args }); }
-        finally { pendingThinkingSet.current.delete(id); }
+        beginInputBlock();
+        try {
+          const response = await sendRecordAndWait({ id, type: "set_thinking_level", level: args });
+          if (response.success) {
+            const state = await sendRecordAndWait({ type: "get_state" }, { silent: true });
+            if (state.success && state.data?.thinkingLevel === args) rememberPreferredThinking(args);
+          }
+        } finally { pendingThinkingSet.current.delete(id); endInputBlock(); }
         return;
       }
       case "resume":
@@ -4771,24 +5639,6 @@ export default function App() {
     } catch (error) { append({ kind: "error", text: `Could not retrieve queued messages: ${String(error)}` }); }
   }
 
-  async function answerExtensionDialog(payload: Json) {
-    if (!extensionDialog) return;
-    const dialog = extensionDialog;
-    beginInputBlock();
-    try {
-      // extension_ui_response is the reply half of Pi's extension UI sub-protocol,
-      // not a normal RPC command that emits another correlated response.
-      await sendRecord({ type: "extension_ui_response", id: dialog.id, ...payload });
-      setExtensionDialog(null);
-      setDialogValue("");
-      setGenerationStatus(isStreamingRef.current ? "Composing" : null);
-    } catch (error) {
-      append({ kind: "error", text: `Could not answer Pi extension prompt: ${String(error)}` });
-    } finally {
-      endInputBlock();
-    }
-  }
-
   const allCommands = useMemo(() => {
     const byName = new Map<string, CommandInfo>();
     BUILT_INS.forEach((command) => byName.set(command.name, command));
@@ -4809,11 +5659,21 @@ export default function App() {
   );
 
   const activeSession = useMemo(
-    () => sessions.find((session) => session.path === activeSessionPath) ?? null,
-    [sessions, activeSessionPath],
+    () => incognito ? null : sessions.find((session) => isRuntimeSession({ path: activeSessionPath, id: activeSessionId }, session)) ?? null,
+    [sessions, activeSessionPath, activeSessionId, incognito],
   );
 
-  const chatTitle = activeSessionName || (activeSession ? sessionTitle(activeSession) : "New session");
+  const runtimeBusy = isStreaming || isBashRunning || inputBlocked || Boolean(extensionDialog);
+  const pendingSessionTitle = pendingRuntimeTitle({
+    connected, incognito, saved: Boolean(activeSession), busy: isStreaming || isBashRunning,
+    name: activeSessionName, firstMessage: activeSession ? null : items.find(item => item.kind === "user")?.text,
+  });
+  const chatTitle = incognito ? "Incognito session" : activeSessionName || (activeSession ? sessionTitle(activeSession) : pendingSessionTitle ? truncate(pendingSessionTitle) : "New session");
+  const browser = connected && !switchingFolder ? browsedConversation : null;
+  const viewedDirectory = browser?.cwd ?? cwd;
+  const viewedSession = browser?.session ?? null;
+  const displayedSessions = browser?.sessions ?? sessions;
+  const displayedPath = browser ? viewedSession?.path ?? null : activeSession?.path ?? activeSessionPath;
 
   const contextUsage = sessionStats?.contextUsage;
   const resolvedContextUsage = resolveContextUsage(contextUsage, currentModel?.contextWindow, postCompactionContextEstimate);
@@ -4833,11 +5693,14 @@ export default function App() {
     contextBreakdown?.toolDefinitionTokens ?? 0,
   );
   const messageTokens = Math.max(0, contextUsedForMath - systemPromptTokens - toolDefinitionTokens);
+  const averageTps = useMemo(() => averageConversationTps(items), [items]);
   const contextDetails = useMemo<ContextUsageDetails>(() => ({
+    averageTps,
     inputTokens,
     outputTokens: sessionStats?.tokens?.output ?? 0,
     cachedTokens: cacheReadTokens,
     cacheHitPercent,
+    costUsd: validSessionCost(sessionStats?.cost),
     usedTokens: contextUsed,
     contextLimit,
     contextPercent,
@@ -4847,6 +5710,7 @@ export default function App() {
     messageTokens,
     breakdownEstimated: contextBreakdown?.approximate ?? false,
   }), [
+    averageTps,
     cacheHitPercent,
     cacheReadTokens,
     contextBreakdown?.approximate,
@@ -4857,31 +5721,46 @@ export default function App() {
     messageTokens,
     resolvedContextUsage.estimated,
     sessionStats?.tokens?.output,
+    sessionStats?.cost,
     systemPromptTokens,
     toolDefinitionTokens,
   ]);
 
   const activityDisplaySettings = useMemo(() => ({
     timelineMode,
+    preferToolDescriptions,
     autoExpandThinking: timelineMode !== "compact" && autoExpandThinking,
     autoExpandTools: timelineMode !== "compact" && autoExpandTools,
-  }), [autoExpandThinking, autoExpandTools, timelineMode]);
+  }), [autoExpandThinking, autoExpandTools, timelineMode, preferToolDescriptions]);
   const activeBackgroundUrl = selectActiveBackgroundUrl(
     backgroundImagesEnabled,
     resolvedTheme,
     Object.fromEntries(Object.entries(customBackgrounds).map(([theme, value]) => [theme, value?.url])) as Partial<Record<BackgroundTheme, string>>,
     DEFAULT_BACKGROUND_IMAGE_URLS,
   );
+  const activeCustomBackground = backgroundImagesEnabled ? customBackgrounds[resolvedTheme] : undefined;
+  const animatedBackground = activeCustomBackground?.kind === "gif" || activeCustomBackground?.kind === "video"
+    ? activeCustomBackground : undefined;
+  const sizing = backgroundSizing(backgroundFit);
   const appStyle = {
+    "--mf-wallpaper-object-fit": sizing.objectFit,
+    "--mf-wallpaper-background-size": sizing.backgroundSize,
+    "--mf-wallpaper-position": backgroundPosition(backgroundHorizontalAlignment, backgroundVerticalAlignment),
     "--session-sidebar-width": `${sidebarWidth}px`,
-    "--app-background-image": activeBackgroundUrl ? `url(${JSON.stringify(activeBackgroundUrl)})` : "none",
+    "--app-background-image": activeBackgroundUrl && !animatedBackground ? `url(${JSON.stringify(activeBackgroundUrl)})` : "none",
     "--mf-wallpaper-overlay-opacity": String(wallpaperOverlayPercent / 100),
+    "--mf-surface-blur": `${surfaceBlur}px`,
   } as CSSProperties;
 
-  const loadingBackgroundUrl = activeBackgroundUrl ?? null;
+  // Never decode a movie or GIF in the blurred startup screen. After startup,
+  // changing wallpaper must not unmount the running chat or settings.
+  const loadingBackgroundUrl = animatedBackground ? DEFAULT_BACKGROUND_IMAGE_URLS[resolvedTheme] : activeBackgroundUrl ?? null;
   const loadingVisualReady = loadingVisualReadyUrl === loadingBackgroundUrl;
+  useEffect(() => {
+    if (!appInitializing && backgroundsHydrated && loadingVisualReady) setStartupVisualComplete(true);
+  }, [appInitializing, backgroundsHydrated, loadingVisualReady]);
 
-  if (appInitializing || !backgroundsHydrated || !loadingVisualReady) {
+  if (!startupVisualComplete && (appInitializing || !backgroundsHydrated || !loadingVisualReady)) {
     return (
       <LoadingScreen
         backgroundUrl={loadingBackgroundUrl}
@@ -4892,7 +5771,12 @@ export default function App() {
   }
 
   return (
-    <main className={`app-shell is-connected ${backgroundImagesEnabled ? "background-enabled" : "background-disabled"}`} style={appStyle}>
+    <main className={`app-shell is-connected ${backgroundImagesEnabled ? "background-enabled" : "background-disabled"}${animatedBackground ? " has-animated-wallpaper" : ""}${surfaceBlur > 0 ? " surface-blur-enabled" : ""}`} style={appStyle}>
+      {animatedBackground && wallpaperOverlayPercent > 0 && (animatedBackground.kind === "gif" || animatedBackground.kind === "video") && (
+        <AnimatedWallpaper key={animatedBackground.url} url={animatedBackground.url} kind={animatedBackground.kind}
+          fallbackUrl={DEFAULT_BACKGROUND_IMAGE_URLS[resolvedTheme]} speed={backgroundPlaybackSpeed} pauseInactive={backgroundPauseInactive}
+          audioEnabled={backgroundAudioEnabled} volume={backgroundVolume} />
+      )}
       <WindowControls />
       <>
           <div
@@ -4911,7 +5795,7 @@ export default function App() {
                 <button className="icon-button" type="button" onClick={() => setSettingsOpen(true)} title="Settings" aria-label="Settings">
                   <Settings size={16} />
                 </button>
-                <button className="icon-button" type="button" onClick={() => void startNewSession()} disabled={!connected || isStreaming || isBashRunning || inputBlocked} title="New session" aria-label="New session">
+                <button className="icon-button" type="button" onClick={() => void startNewSession()} disabled={!connected || runtimeBusy || Boolean(browser)} title="New session" aria-label="New session">
                   <PlusIcon />
                 </button>
               </div>
@@ -4920,36 +5804,51 @@ export default function App() {
             <div className="sidebar-section-heading project-section-heading">
               <span>Projects</span>
               <div className="project-header-actions">
-                <button className="icon-button tiny" type="button" onClick={() => void chooseFolder()} title="Open folder…" aria-label="Open folder">
+                <button className="icon-button tiny" type="button" onClick={() => void chooseFolder()} disabled={runtimeBusy || Boolean(browser)} title="Open folder…" aria-label="Open folder">
                   <FolderIcon size={15} />
                 </button>
-                <button className="icon-button tiny" type="button" onClick={() => { if (connected) { setSessionsLoading(true); void refreshSessions().then(() => discoverProjects()); } else { void discoverProjects(); } }} title="Refresh projects and sessions" aria-label="Refresh projects and sessions">
+                <button className="icon-button tiny" type="button" onClick={() => { if (browser?.sessions) { void browseProject(browser.cwd); } else if (connected) { setSessionsLoading(true); void refreshSessions().then(() => discoverProjects()); } else { void discoverProjects(); } }} title="Refresh projects and sessions" aria-label="Refresh projects and sessions">
                   <RefreshIcon />
                 </button>
               </div>
             </div>
 
             <ProjectSessionSidebar
-              cwd={connected || switchingFolder ? cwd : ""}
+              cwd={connected || switchingFolder ? viewedDirectory : ""}
               recentProjects={recentProjects}
               projects={discoveredProjects}
-              sessions={sessions}
-              sessionsLoading={sessionsLoading}
-              sessionsError={sessionsError}
+              sessions={displayedSessions}
+              runtimeProject={connected ? cwd : ""}
+              workingSessionPath={runtimeBusy && !loadingSessionPath ? activeSession?.path ?? activeSessionPath : null}
+              loadingSessionPath={loadingSessionPath}
+              pendingRuntimeTitle={pendingSessionTitle}
+              runtimeBusy={runtimeBusy}
+              viewingRuntime={!browser}
+              onReturnToRuntime={() => setConversationBrowser(null)}
+              viewMode={sessionView}
+              incognito={connected && incognito && projectKeyForSidebar(viewedDirectory) === projectKeyForSidebar(cwd)}
+              onNewIncognito={project => { void switchToProject(project, undefined, true, true); }}
+              onCloseIncognito={() => { void switchToProject(cwd); }}
+              onRenameSession={incognito || browser ? undefined : (session, name) => { void renameSidebarSession(session, name); }}
+              onRevealSession={(session) => { void invoke("open_resource_folder", { path: session.path }).catch(error => setExtensionNotice({ id: crypto.randomUUID(), kind: "error", message: `Could not open file location: ${String(error)}` })); }}
+              onDeleteSession={(session) => { void deleteSidebarSession(session); }}
+              sessionsLoading={browser?.sessions ? browser.loading : sessionsLoading}
+              sessionsError={browser?.sessions ? Boolean(browser.error) : sessionsError}
               missingProjectPath={missingProjectPath}
-              activeSessionPath={activeSessionPath}
+              activeSessionPath={displayedPath}
               disabled={switchingFolder}
-              newSessionBusy={isStreaming || isBashRunning || inputBlocked}
+              newSessionBusy={runtimeBusy || Boolean(browser)}
               onOpenSession={(session) => void openSession(session)}
-              onActivateProject={(project) => void switchToProject(project)}
+              onActivateProject={(project) => void selectProject(project)}
               onNewSessionInProject={(project) => void newSessionInProject(project)}
               onOpenInExplorer={(project) => { void invoke("open_project_in_explorer", { path: project }).catch((error) => setExtensionNotice({ id: crypto.randomUUID(), kind: "error", message: `Could not open Explorer: ${String(error)}` })); }}
             />
 
             <div className="sidebar-footer">
               <span className={`dot ${connected ? "online" : ""}`} />
-              <span>{connected ? (piVersion ?? "Pi") : connecting || switchingFolder ? "Connecting…" : "No project open"}</span>
-              {connected && <button type="button" onClick={() => void disconnect()}>Disconnect</button>}
+              <span className="sidebar-pi-version" title={connected ? (piVersion ?? "Pi") : undefined}>{connected ? (piVersion ?? "Pi") : connecting || switchingFolder ? "Connecting…" : "No project open"}</span>
+              {connected && <button className="sidebar-pi-reload" type="button" disabled={runtimeBusy || connecting || switchingFolder} title="Reload Pi" aria-label="Reload Pi" onClick={() => void restartPi().catch(error => setExtensionNotice({ id: crypto.randomUUID(), kind: "error", message: `Could not reload Pi: ${String(error)}` }))}><RefreshCw size={15} aria-hidden="true" /></button>}
+              {connected && <button type="button" disabled={inputBlocked || connecting || switchingFolder} onClick={() => void disconnect()}>Disconnect</button>}
             </div>
             <div
               className={`sidebar-width-resizer ${sidebarResizeMarker.visible || sidebarResizingRef.current ? "visible" : ""}`}
@@ -4965,7 +5864,7 @@ export default function App() {
           </aside>}
 
           <section
-            className="chat-pane"
+            className={`chat-pane${browser ? " is-browsing-conversation" : ""}`}
             ref={chatPaneRef}
             style={{
               "--chat-width": `${chatWidth}px`,
@@ -4978,13 +5877,16 @@ export default function App() {
                     <Menu size={16} />
                   </button>
                 )}
-                <strong>{connected ? chatTitle : "Molten Forge"}</strong>
+                {browser ? <strong title={viewedSession ? sessionTitle(viewedSession) : viewedDirectory}>{viewedSession ? sessionTitle(viewedSession) : "Saved conversations"}</strong> : connected ? <SessionHeaderName key={activeSessionPath ?? (incognito ? "incognito" : "new")} title={chatTitle} disabled={incognito || isStreaming || isBashRunning || inputBlocked || switchingFolder} onRename={name => { void renameCurrentSession(name); }} /> : <strong>Molten Forge</strong>}
               </div>
-              {connected && <ContextUsagePopover
-                variant="header"
-                details={contextDetails}
-                onOpen={refreshContextUsage}
-              />}
+              {connected && <div className="chat-header-actions">
+                <SpeechHeaderActions chatId={!browser && !incognito ? activeSessionId ?? activeSessionPath : null} />
+                {!browser && <ContextUsagePopover
+                  variant="header"
+                  details={contextDetails}
+                  onOpen={refreshContextUsage}
+                />}
+              </div>}
             </header>
 
             <div className="chat-width-guides" ref={chatWidthGuidesRef} aria-hidden="true">
@@ -5002,28 +5904,46 @@ export default function App() {
               ))}
             </div>
 
-            {connected ? <WorkingDirectoryContext.Provider value={cwd}>
+            {connected ? <div inert={Boolean(browser)} className={`transcript-frame live-transcript-frame${items.length === 0 ? historyLoading ? " transcript-frame-history-loading" : " transcript-frame-empty" : ""}`}>
+              <WorkingDirectoryContext.Provider value={cwd}>
               <ActivityDisplaySettingsContext.Provider value={activityDisplaySettings}>
                 <MessageActionsContext.Provider value={{
-                  canFork: !isStreaming && !inputBlocked,
-                  onFork: (entryId) => {
-                    if (!window.confirm("Fork this session from the selected message? Pi will create a new session, preserving the original.")) return;
-                    void forkSession(entryId).catch((error) => append({ kind: "error", text: `Could not fork: ${String(error)}` }));
+                  incognito,
+                  canFork: !browser && !incognito && !isStreaming && !isBashRunning && !inputBlocked && !historyLoading,
+                  canRegenerate: !browser && !incognito && !isStreaming && !isBashRunning && !inputBlocked && !historyLoading && commands.some(command => command.name === TREE_NAVIGATION_COMMAND && command.source === "extension"),
+                  branchNavigation,
+                  onNavigateBranch: (entryId) => { void switchResponseBranch(entryId); },
+                  onRegenerate: () => { void regenerateLastResponse(); },
+                  canForkAssistant: !incognito && commands.some((command) => command.name === ASSISTANT_FORK_COMMAND && command.source === "extension"),
+                  onFork: (item) => {
+                    const assistant = item.kind === "assistant";
+                    if (!assistant && item.kind !== "user") return;
+                    const prompt = assistant
+                      ? "Fork this session immediately after the selected assistant response? The original session will be preserved."
+                      : "Fork this session from the selected user message? Pi will create a new session, preserving the original.";
+                    if (!window.confirm(prompt)) return;
+                    const task = assistant ? forkFromAssistant(item) : forkSession(item);
+                    void task.catch((error) => append({ kind: "error", text: `Could not fork: ${String(error)}` }));
                   },
                 }}>
                 <TranscriptView
-                  key={activeSessionPath ?? "__new-session__"}
+                  key={activeSessionPath ?? (incognito ? "__incognito__" : "__new-session__")}
                   items={visibleTranscriptItems}
                   timelineMode={timelineMode}
                   historyLoading={historyLoading}
                   piVersion={piVersion}
+                  piRelease={piRelease}
                   commands={commands}
                   isStreaming={isStreaming}
-                  activeRunFirstUserId={activeRunFirstUserId}
+                  activeRunFirstUserId={activeRunFirstUserId} activeRunId={activeRunId}
                   generationStatus={generationStatus}
-                  disableVirtualizerScrollCorrection={isStreaming || visualFlushSettling}
-                  restoreScrollTop={reloadViewportApplies(reloadViewport, cwd, activeSessionPath) && !reloadViewport?.atBottom ? reloadViewport?.scrollTop : null}
+                  followLatest={autoScrollEnabled}
+                  disableVirtualizerScrollCorrection={autoScrollEnabled || isStreaming || visualFlushSettling || Boolean(reloadViewport)}
+                  foregroundRefreshToken={foregroundRefreshToken}
+                  restoreViewport={!incognito && reloadViewportApplies(reloadViewport, cwd, activeSessionPath) && !reloadViewport?.atBottom ? reloadViewport : null}
                   onRestoreScroll={finishReloadViewportRestore}
+                  onSearchNavigate={beginSearchNavigation}
+                  searchEnabled={!browser && !settingsOpen && !historyLoading && !extensionDialog}
                   transcriptRef={transcriptRef}
                   transcriptContentRef={transcriptContentRef}
                   onScroll={handleTranscriptScroll}
@@ -5032,7 +5952,8 @@ export default function App() {
                 />
                 </MessageActionsContext.Provider>
               </ActivityDisplaySettingsContext.Provider>
-            </WorkingDirectoryContext.Provider> : (
+              </WorkingDirectoryContext.Provider>
+            </div> : (
               <section className="no-project-state">
                 <div className="no-project-card">
                   <FolderIcon size={30} />
@@ -5046,24 +5967,11 @@ export default function App() {
               </section>
             )}
 
-            {connected && showScrollToBottomButton && !historyLoading && items.length > 0 && (
-              <div className="scroll-to-bottom-anchor">
-                <button
-                  className="scroll-to-bottom-button"
-                  type="button"
-                  onClick={jumpToChatBottom}
-                  title="Scroll to bottom"
-                  aria-label="Scroll to bottom"
-                >
-                  <ChevronDown size={17} aria-hidden="true" />
-                </button>
-              </div>
-            )}
-
-            {connected && <footer className="composer-wrap" ref={composerWrapRef}>
+            {connected && <div className="composer-dock" inert={Boolean(browser)}>
+              <footer className="composer-wrap" ref={composerWrapRef}>
               {Object.keys(status).length > 0 && (
-                <div className="extension-status">
-                  {Object.entries(status).map(([key, value]) => <span key={key}>{key}: {value}</span>)}
+                <div className="extension-status" aria-label="Extension status">
+                  {Object.entries(status).map(([key, value]) => <span key={key} title={key}>{value}</span>)}
                 </div>
               )}
 
@@ -5078,35 +5986,67 @@ export default function App() {
               )}
 
               <MessageQueue queue={piQueue} onRetrieve={() => void retrieveQueuedMessages()} />
-              <Composer
-                commands={allCommands}
-                connected={connected}
-                isStreaming={isStreaming}
-                isBashRunning={isBashRunning}
-                inputBlocked={inputBlocked}
-                draftSetterRef={composerDraftSetterRef}
-                workingDirectory={cwd}
-                sessionPath={activeSessionPath}
-                onSubmitRaw={submitRaw}
-                onAbort={async () => { await interruptGeneration(); }}
-                onAbortBash={abortDirectBash}
-                modelSelection={
-                  <ModelSwitcher
-                    models={models}
-                    currentModel={currentModel}
-                    connected={connected}
-                    onRefreshModels={refreshAvailableModels}
-                    onSelectModel={selectModelFromPicker}
-                  />
-                }
-                contextControl={contextLimit > 0 ? (
-                  <ContextUsagePopover
-                    variant="ring"
-                    details={contextDetails}
-                    onOpen={refreshContextUsage}
-                  />
-                ) : null}
-              />
+              {/* The actual composer surface is the arrow's containing block.
+                  Pi's queue/widgets may hydrate after reload without changing
+                  this relationship or shrinking the editor. */}
+              <div className="composer-surface-slot">
+                {showScrollToBottomButton && !historyLoading && items.length > 0 && (
+                  <div className="scroll-to-bottom-anchor">
+                    <button
+                      className="scroll-to-bottom-button"
+                      type="button"
+                      onClick={jumpToChatBottom}
+                      title="Scroll to bottom"
+                      aria-label="Scroll to bottom"
+                    >
+                      <ChevronDown size={17} aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+                {extensionDialog && <ExtensionPromptPanel key={extensionDialog.id} prompt={extensionDialog}
+                  active={!browser && !settingsOpen} onAnswer={(id, answer) => void replyToExtensionPrompt(id, answer)}
+                  onStop={isStreaming || isBashRunning ? () => void (isBashRunning ? abortDirectBash() : interruptGeneration()) : undefined} />}
+                <Composer
+                  key={incognito ? "private" : "normal"}
+                  incognito={incognito}
+                  readerOnly={Boolean(browser)}
+                  commands={allCommands}
+                  connected={connected}
+                  isStreaming={isStreaming}
+                  isBashRunning={isBashRunning}
+                  inputBlocked={inputBlocked || Boolean(browser) || Boolean(extensionDialog)}
+                  waitingForExtensionInput={Boolean(extensionDialog)}
+                  typographyKey={`${appFontFamily}:${appFontSizes[appFontFamily]}:${appLetterSpacing[appFontFamily]}`}
+                  draftSetterRef={composerDraftSetterRef}
+                  workingDirectory={cwd}
+                  sessionPath={activeSessionPath}
+                  onSubmitRaw={submitRaw}
+                  onAbort={async () => { await interruptGeneration(); }}
+                  onAbortBash={abortDirectBash}
+                  onComposerResize={preserveViewportOnComposerResize}
+                  modelSelection={
+                    <ModelSwitcher
+                      models={models}
+                      currentModel={currentModel}
+                      connected={connected}
+                      onRefreshModels={refreshAvailableModels}
+                      onSelectModel={selectModelFromPicker}
+                    />
+                  }
+                  thinkingSelection={connected && thinkingOptions && thinkingOptions.modelKey === thinkingModelKey ? (
+                    <ThinkingLevelSelect levels={thinkingOptions.levels} value={currentThinking}
+                      disabled={isStreaming || isBashRunning || inputBlocked || historyLoading}
+                      onChange={(level) => { void selectThinkingFromPicker(level); }} />
+                  ) : null}
+                  contextControl={contextLimit > 0 ? (
+                    <ContextUsagePopover
+                      variant="ring"
+                      details={contextDetails}
+                      onOpen={refreshContextUsage}
+                    />
+                  ) : null}
+                />
+              </div>
 
               {belowEditorWidgets.length > 0 && (
                 <div className="extension-widgets below-editor" aria-live="polite">
@@ -5117,13 +6057,28 @@ export default function App() {
                   ))}
                 </div>
               )}
-            </footer>}
+              </footer>
+            </div>}
+            {browser && <SavedConversationPreview
+              key={`${browser.cwd}:${viewedSession?.path ?? ""}`}
+              directory={browser.cwd} session={viewedSession} projectLoading={browser.loading} projectError={browser.error}
+              activitySettings={activityDisplaySettings} piVersion={piVersion} searchEnabled={!settingsOpen && !extensionDialog}
+              runtimeBusy={runtimeBusy} runtimeTitle={chatTitle}
+              onReturn={() => setConversationBrowser(null)}
+              onActivate={() => { if (viewedSession && !runtimeBusyForNavigation()) void openSession(viewedSession, browser.cwd); }}
+            />}
           </section>
           </div>
 
           {settingsOpen && (
           <SettingsView
             activeSection={settingsSection}
+            runtimeKey={`${cwd}:${activeSessionId ?? ""}:${currentModel?.provider ?? ""}/${currentModel?.id ?? ""}`}
+            loadSystemPrompt={loadSystemPrompt}
+            loadModels={loadSettingsModels}
+            promptUnavailable={!connected ? "Open a project to inspect its system prompt." : runtimeBusy || connecting || switchingFolder ? "System prompt inspection is available when Pi is idle." : null}
+            modelsUnavailable={!connected || connecting || switchingFolder ? "Open a project to inspect available models." : null}
+            currentModel={currentModel}
             cwd={connected ? cwd : ""}
             commands={commands}
             transcriptItems={items}
@@ -5134,15 +6089,42 @@ export default function App() {
             resolvedTheme={resolvedTheme}
             themePreference={themePreference}
             appFontFamily={appFontFamily}
+            letterSpacing={appLetterSpacing[appFontFamily]}
+            fontSize={appFontSizes[appFontFamily]}
+            uiScale={uiScale}
+            uiScaleError={uiScaleError}
             autoExpandThinking={autoExpandThinking}
             timelineMode={timelineMode}
+            sessionView={sessionView}
+            onSessionViewChange={setSessionView}
             autoExpandTools={autoExpandTools}
+            preferToolDescriptions={preferToolDescriptions}
+            toolDescriptionsReloadDisabled={runtimeBusy || connecting || switchingFolder}
+            onPreferToolDescriptionsChange={(value) => void changeToolDescriptions(value)}
             notifyWhenBackground={notifyWhenBackground}
+            soundWhenBackground={soundWhenBackground}
             notificationError={notificationError}
             onNotifyWhenBackgroundChange={(value) => void changeBackgroundNotificationSetting(value)}
+            onSoundWhenBackgroundChange={setSoundWhenBackground}
             backgroundImagesEnabled={backgroundImagesEnabled}
+            surfaceBlur={surfaceBlur}
+            onSurfaceBlurChange={setSurfaceBlur}
             wallpaperOverlayPercent={wallpaperOverlayPercent}
             onWallpaperOverlayPercentChange={setWallpaperOverlayPercent}
+            backgroundPlaybackSpeed={backgroundPlaybackSpeed}
+            onBackgroundPlaybackSpeedChange={setBackgroundPlaybackSpeed}
+            backgroundFit={backgroundFit}
+            onBackgroundFitChange={setBackgroundFit}
+            backgroundHorizontalAlignment={backgroundHorizontalAlignment}
+            onBackgroundHorizontalAlignmentChange={setBackgroundHorizontalAlignment}
+            backgroundVerticalAlignment={backgroundVerticalAlignment}
+            onBackgroundVerticalAlignmentChange={setBackgroundVerticalAlignment}
+            backgroundAudioEnabled={backgroundAudioEnabled}
+            onBackgroundAudioEnabledChange={setBackgroundAudioEnabled}
+            backgroundVolume={backgroundVolume}
+            onBackgroundVolumeChange={setBackgroundVolume}
+            backgroundPauseInactive={backgroundPauseInactive}
+            onBackgroundPauseInactiveChange={setBackgroundPauseInactive}
             customBackgrounds={customBackgrounds}
             backgroundPickerTheme={backgroundPickerTheme}
             backgroundError={backgroundError}
@@ -5150,6 +6132,9 @@ export default function App() {
             onBackToChat={() => setSettingsOpen(false)}
             onThemePreferenceChange={setThemePreference}
             onAppFontFamilyChange={(font) => preserveChatViewportThroughSettingsChange(() => setAppFontFamily(font))}
+            onFontSizeChange={(value) => preserveChatViewportThroughSettingsChange(() => setAppFontSizes(current => ({ ...current, [appFontFamily]: normalizeFontSize(value) })))}
+            onUiScaleChange={(value) => preserveChatViewportThroughSettingsChange(() => setUiScale(normalizeUiScale(value)))}
+            onLetterSpacingChange={(value) => preserveChatViewportThroughSettingsChange(() => setAppLetterSpacing(current => ({ ...current, [appFontFamily]: normalizeLetterSpacing(value) })))}
             onAutoExpandThinkingChange={(value) => preserveChatViewportThroughSettingsChange(() => setAutoExpandThinking(value))}
             onAutoExpandToolsChange={(value) => preserveChatViewportThroughSettingsChange(() => setAutoExpandTools(value))}
             onTimelineModeChange={(value) => preserveChatViewportThroughSettingsChange(() => setTimelineMode(value))}
@@ -5176,47 +6161,10 @@ export default function App() {
         aria-hidden="true"
       />
 
-      {extensionDialog && (
-        <div className="modal-backdrop">
-          <section className="modal">
-            <h2>{extensionDialog.title ?? "Pi extension"}</h2>
-            {extensionDialog.message && <p>{extensionDialog.message}</p>}
-
-            {extensionDialog.method === "select" && (
-              <div className="option-list">
-                {(extensionDialog.options ?? []).map((option) => (
-                  <button key={option} onClick={() => void answerExtensionDialog({ value: option })}>{option}</button>
-                ))}
-              </div>
-            )}
-
-            {extensionDialog.method === "confirm" && (
-              <div className="modal-actions">
-                <button onClick={() => void answerExtensionDialog({ confirmed: false })}>No</button>
-                <button className="primary" onClick={() => void answerExtensionDialog({ confirmed: true })}>Yes</button>
-              </div>
-            )}
-
-            {(extensionDialog.method === "input" || extensionDialog.method === "editor") && (
-              <>
-                {extensionDialog.method === "editor" ? (
-                  <textarea className="dialog-editor" rows={10} value={dialogValue} onChange={(event) => setDialogValue(event.target.value)} />
-                ) : (
-                  <input autoFocus value={dialogValue} placeholder={extensionDialog.placeholder} onChange={(event) => setDialogValue(event.target.value)} />
-                )}
-                <div className="modal-actions">
-                  <button onClick={() => void answerExtensionDialog({ cancelled: true })}>Cancel</button>
-                  <button className="primary" onClick={() => void answerExtensionDialog({ value: dialogValue })}>Submit</button>
-                </div>
-              </>
-            )}
-
-            {extensionDialog.method === "select" && (
-              <button className="cancel-link" onClick={() => void answerExtensionDialog({ cancelled: true })}>Cancel</button>
-            )}
-          </section>
-        </div>
-      )}
+      {!connected && extensionDialog && <div className="extension-prompt-startup">
+        <ExtensionPromptPanel key={extensionDialog.id} prompt={extensionDialog} active={!settingsOpen}
+          onAnswer={(id, answer) => void replyToExtensionPrompt(id, answer)} />
+      </div>}
     </main>
   );
 }
@@ -5360,12 +6308,10 @@ function createVirtualMarkdownBlocksBuilder(
 const VirtualMarkdownMeasuredBlock = memo(function VirtualMarkdownMeasuredBlock({
   block,
   content,
-  top,
   onMeasuredHeight,
 }: {
   block: VirtualMarkdownBlock;
   content: string;
-  top: number;
   onMeasuredHeight: (blockId: string, height: number) => void;
 }) {
   const elementRef = useRef<HTMLDivElement | null>(null);
@@ -5388,13 +6334,12 @@ const VirtualMarkdownMeasuredBlock = memo(function VirtualMarkdownMeasuredBlock(
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [block.id, onMeasuredHeight]);
+  }, [block.id, content, onMeasuredHeight]);
 
   return (
     <div
       ref={elementRef}
       className="virtual-markdown-block"
-      style={{ top }}
     >
       <MarkdownRenderer content={content} />
     </div>
@@ -5411,7 +6356,9 @@ function VirtualizedMarkdown({ content, messageId }: { content: string; messageI
   const [viewport, setViewport] = useState({ top: 0, bottom: 0 });
 
   useEffect(() => {
-    setMeasuredHeights({});
+    // Keep heights for unchanged block IDs. Clearing after child layout effects
+    // discards fresh measurements, and unchanged ResizeObserver sizes may never
+    // be delivered again. Changed blocks measure on content changes.
     const existing = virtualMarkdownBlockCache.get(messageId);
     if (existing?.contentKey === contentKey) {
       setBlocks(existing.blocks);
@@ -5454,10 +6401,11 @@ function VirtualizedMarkdown({ content, messageId }: { content: string; messageI
     const scrollParent = findScrollParent(root);
     const localTop = getScrollTop(scrollParent) - getElementOffsetInsideScrollParent(root, scrollParent);
     const clientHeight = getScrollClientHeight(scrollParent);
-    setViewport({
+    const next = {
       top: Math.max(0, localTop - VIRTUAL_MARKDOWN_OVERSCAN_PX),
       bottom: Math.min(Math.max(totalHeight, clientHeight), localTop + clientHeight + VIRTUAL_MARKDOWN_OVERSCAN_PX),
-    });
+    };
+    setViewport(current => current.top === next.top && current.bottom === next.bottom ? current : next);
   }, [totalHeight]);
 
   useLayoutEffect(() => updateViewport(), [updateViewport]);
@@ -5472,6 +6420,12 @@ function VirtualizedMarkdown({ content, messageId }: { content: string; messageI
     };
     const resizeObserver = new ResizeObserver(schedule);
     resizeObserver.observe(root);
+    // A preceding turn can move this root without changing its own height.
+    // Observe the enclosing turn/list as well as the actual scroll viewport.
+    const turn = root.closest(".virtual-transcript-row");
+    const list = root.closest(".virtual-transcript-list");
+    if (turn) resizeObserver.observe(turn);
+    if (list) resizeObserver.observe(list);
     if (scrollParent instanceof Window) {
       window.addEventListener("scroll", schedule, { passive: true });
       window.addEventListener("resize", schedule);
@@ -5504,26 +6458,28 @@ function VirtualizedMarkdown({ content, messageId }: { content: string; messageI
   const endIndex = Math.min(blocks.length - 1, findBlockIndexForOffset(offsets, viewport.bottom));
   const visibleBlocks = endIndex < startIndex ? [] : blocks.slice(startIndex, endIndex + 1);
 
+  const flowSpacing = markdownFlowSpacing(offsets, startIndex, visibleBlocks.length);
   return (
-    <div ref={rootRef} className="virtual-markdown" style={{ height: Math.max(1, totalHeight) }}>
+    <div ref={rootRef} className="virtual-markdown">
+      {flowSpacing.before > 0 && <div aria-hidden="true" className="virtual-markdown-spacer" style={{ height: flowSpacing.before }} />}
       {visibleBlocks.map((block) => (
         <VirtualMarkdownMeasuredBlock
           key={block.id}
           block={block}
           content={content.slice(block.start, block.end)}
-          top={offsets[block.index]}
           onMeasuredHeight={updateMeasuredBlockHeight}
         />
       ))}
+      {flowSpacing.after > 0 && <div aria-hidden="true" className="virtual-markdown-spacer" style={{ height: flowSpacing.after }} />}
     </div>
   );
 }
 
-function Markdown({ children, messageId }: { children: string; messageId?: string }) {
+function Markdown({ children, messageId, virtualizeAt = HUGE_MARKDOWN_THRESHOLD }: { children: string; messageId?: string; virtualizeAt?: number }) {
   const renderedMarkdown = useMemo(() => recoverFencedMarkdownTables(children), [children]);
   return (
     <div className="markdown-body">
-      {messageId && renderedMarkdown.length >= HUGE_MARKDOWN_THRESHOLD
+      {messageId && renderedMarkdown.length >= virtualizeAt
         ? <VirtualizedMarkdown content={renderedMarkdown} messageId={messageId} />
         : <MarkdownRenderer content={renderedMarkdown} />}
     </div>
@@ -5559,18 +6515,20 @@ function completedToolPreview(item: TranscriptItem, cwd: string) {
     return terminalInputPreview(input, 200);
   }
   if (toolName === "compact" && output.trim()) {
-    return firstActivityPreviewLine(output);
+    return leadingActivityPreview(output);
   }
-  return firstActivityPreviewLine(input, {
+  return leadingActivityPreview(input, {
     stripShellPrompt: true,
     skipStructuralOnly: true,
   });
 }
 
-function liveToolPreview(item: TranscriptItem) {
+function liveToolPreview(item: TranscriptItem, preferDescriptions: boolean) {
   const output = item.toolOutput ?? "";
   const useOutput = Boolean(item.toolExecutionStarted && output.trim());
-  const source = useOutput ? output : (item.toolInput ?? item.text);
+  const description = displayedToolDescription(item, preferDescriptions);
+  if (!useOutput && description) return description;
+  const source = useOutput ? output : streamingToolInputText(item);
   return rollingActivityPreview(source, {
     stripShellPrompt: !useOutput,
     skipStructuralOnly: !useOutput,
@@ -5619,12 +6577,12 @@ function ThinkingTranscript({ item }: { item: TranscriptItem }) {
   const [manualExpandedOverride, setManualExpandedOverride] = useState<boolean | undefined>(() =>
     thinkingExpandedOverrideById.get(item.id),
   );
-  const expanded = resolveActivityExpanded(manualExpandedOverride, running, autoExpandThinking);
+  const expanded = useContext(SearchTargetContext) === item.id || resolveActivityExpanded(manualExpandedOverride, running, autoExpandThinking);
   const collapsed = !expanded;
 
   const displayText = normalizeThinkingContent(item.text);
   const thinkingContentRef = useRef<HTMLDivElement | null>(null);
-  const firstPreviewLine = useMemo(() => firstThinkingPreviewLine(displayText), [displayText]);
+  const firstPreviewLine = useMemo(() => leadingThinkingPreview(displayText), [displayText]);
   const latestPreviewLine = useMemo(() => rollingThinkingPreview(displayText), [displayText]);
   const latestPreviewLineRef = useRef(latestPreviewLine);
   latestPreviewLineRef.current = latestPreviewLine;
@@ -5700,21 +6658,31 @@ function ThinkingTranscript({ item }: { item: TranscriptItem }) {
 
 function RetryTranscript({ item }: { item: TranscriptItem }) {
   const running = item.state === "running";
-  const failed = item.state === "error";
+  const title = useRetryCountdownLabel({ label: item.title ?? "Retrying", deadlineMs: running ? item.retryDeadlineMs : undefined, separator: " · " });
+  const [manualExpanded, setManualExpanded] = useState(false);
+  const expanded = useContext(SearchTargetContext) === item.id || manualExpanded;
+  const preview = retryErrorPreview(item.text);
   return (
     <article className={`retry-activity ${item.state ?? "done"}`} data-message-id={item.id}>
-      <div className="retry-header">
-        <span className="activity-icon"><RetryIcon /></span>
-        <span className="activity-title">{item.title ?? "Retrying"}</span>
-        {running ? (
-          <Loader2 className="activity-spinner-icon" aria-label="Retrying" />
-        ) : (
-          <span className={`tool-state ${failed ? "error" : "done"}`}>
-            {failed ? <X size={14} /> : <Check size={14} />}
-          </span>
-        )}
-      </div>
-      {item.text && <div className="retry-error-text">{item.text}</div>}
+      <button
+        className="activity-header tool-header retry-header"
+        type="button"
+        data-reader-layout-interaction="true"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => setManualExpanded(!expanded)}
+        aria-expanded={expanded}
+      >
+        <HoverSwapActivityIcon
+          icon={CircleAlert}
+          hoverIcon={expanded ? ChevronDown : ChevronRight}
+        />
+        <span className="activity-title">Error</span>
+        <span className="activity-separator">·</span>
+        <span className="tool-preview retry-preview" title={preview}>{preview}</span>
+        <span className="activity-separator">·</span>
+        <span className="retry-status" title={title}>{title}</span>
+      </button>
+      {expanded && item.text && <div className="retry-error-text">{item.text}</div>}
     </article>
   );
 }
@@ -5729,20 +6697,23 @@ function ToolTranscript({ item, compact = false }: { item: TranscriptItem; compa
     : /^(write|create)$/i.test(item.title ?? "") ? FilePlus2
     : /^(edit|patch|apply_patch)$/i.test(item.title ?? "") ? FilePenLine
     : Wrench;
-  const { autoExpandTools } = useContext(ActivityDisplaySettingsContext);
+  const { autoExpandTools, preferToolDescriptions } = useContext(ActivityDisplaySettingsContext);
   const cwd = useContext(WorkingDirectoryContext);
   const [manualExpandedOverride, setManualExpandedOverride] = useState<boolean | undefined>(() =>
     toolExpandedOverrideById.get(item.id),
   );
-  const expanded = resolveActivityExpanded(manualExpandedOverride, running, autoExpandTools);
+  const expanded = useContext(SearchTargetContext) === item.id || resolveActivityExpanded(manualExpandedOverride, running, autoExpandTools);
   const [showRawInput, setShowRawInput] = useState(false);
 
   useEffect(() => {
     if (item.toolDiff) setShowRawInput(false);
   }, [item.toolDiff]);
 
-  const input = item.toolInput ?? item.text;
+  const input = streamingToolInputText(item);
   const output = item.toolOutput ?? "";
+  const compactionSummary = item.title?.toLowerCase() === "compact"
+    ? compactionSummaryText(item.compactionSummary)
+    : undefined;
   const completedPreview = useMemo(() => completedToolPreview(item, cwd), [cwd, item]);
   const readSummary = useMemo(() =>
     /^(read|read_file)$/i.test(item.title ?? "")
@@ -5750,7 +6721,11 @@ function ToolTranscript({ item, compact = false }: { item: TranscriptItem; compa
       : null,
     [cwd, item.state, item.title, item.toolArgs, item.toolResultDetails, output],
   );
-  const latestLivePreview = useMemo(() => liveToolPreview(item), [item]);
+  const description = displayedToolDescription(item, preferToolDescriptions);
+  const liveOutput = Boolean(running && item.toolExecutionStarted && output.trim());
+  const showDescription = Boolean(description && (!liveOutput || expanded));
+  const directShellCommand = item.runtimeRole === "user-shell" ? item.toolInput?.trim() : undefined;
+  const latestLivePreview = useMemo(() => liveToolPreview(item, preferToolDescriptions), [item, preferToolDescriptions]);
   const latestLivePreviewRef = useRef(latestLivePreview);
   latestLivePreviewRef.current = latestLivePreview;
   const [sampledLivePreview, setSampledLivePreview] = useState(latestLivePreview);
@@ -5833,7 +6808,17 @@ function ToolTranscript({ item, compact = false }: { item: TranscriptItem; compa
               : <Check size={14} />}
           </span>
         )}
-        {!running && !expanded && readSummary ? (
+        {directShellCommand && expanded && (<>
+          <span className="activity-separator">·</span>
+          <span className="tool-preview" title={directShellCommand}>{directShellCommand}</span>
+        </>)}
+        {showDescription && (
+          <>
+            <span className="activity-separator">·</span>
+            <span className="tool-preview tool-description-preview" title={description}>{description}</span>
+          </>
+        )}
+        {!showDescription && !running && !expanded && readSummary ? (
           <>
             <span className="activity-separator">·</span>
             <span className="tool-preview-path" title={readSummary.path}>{readSummary.path}</span>
@@ -5844,7 +6829,7 @@ function ToolTranscript({ item, compact = false }: { item: TranscriptItem; compa
               </>
             )}
           </>
-        ) : shouldShowToolPreview(expanded, preview) ? (
+        ) : !showDescription && shouldShowToolPreview(expanded, preview) ? (
           <>
             <span className="activity-separator">·</span>
             {running
@@ -5902,6 +6887,14 @@ function ToolTranscript({ item, compact = false }: { item: TranscriptItem; compa
               )}
             </div>
           )}
+          {compactionSummary && (
+            <div className="tool-detail-section compaction-summary-section">
+              <div className="tool-detail-label">Summary</div>
+              <div className="compaction-summary-scroll" role="region" aria-label="Compaction summary" tabIndex={0} data-reader-layout-interaction="true">
+                <Markdown messageId={`compaction-summary-${item.id}`} virtualizeAt={12_000}>{compactionSummary}</Markdown>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </article>
@@ -5916,7 +6909,15 @@ function CompactRuntimeTranscriptGroup({ items, blocks }: { items: TranscriptIte
   const summary = useMemo(() => summarizeCompactActivity(items), [items]);
   const groupId = items[0]?.id ?? "";
   const [expanded, setExpanded] = useState(() => compactGroupExpandedById.get(groupId) ?? false);
-  const hasTools = items.some((item) => item.kind === "tool");
+  const hasTools = items.some((item) => item.kind === "tool" || item.extensionMessage === true);
+  // Compact should not hide ALL evidence of an active streamed Write/Edit/Bash.
+  // Show the latest input/output tail while the group stays collapsed; full
+  // arguments and results remain available through the existing disclosure.
+  const activeItem = [...items].reverse().find((item) => item.state === "running");
+  const { preferToolDescriptions } = useContext(ActivityDisplaySettingsContext);
+  const livePreview = activeItem?.kind === "tool"
+    ? liveToolPreview(activeItem, preferToolDescriptions)
+    : activeItem?.kind === "thinking" ? rollingThinkingPreview(activeItem.text) : "";
 
   return (
     <div className="compact-runtime-episode">
@@ -5927,7 +6928,7 @@ function CompactRuntimeTranscriptGroup({ items, blocks }: { items: TranscriptIte
           data-message-id={expanded ? undefined : groupId}
           data-reader-layout-interaction="true"
           aria-expanded={expanded}
-          aria-label={`${summary.label}${summary.errors ? `, ${summary.errors} failed` : ""}${summary.interrupted ? `, ${summary.interrupted} interrupted` : ""}`}
+          aria-label={`${summary.label}${summary.interrupted ? `, ${summary.interrupted} interrupted` : ""}`}
           onClick={() => {
             const next = !expanded;
             compactGroupExpandedById.set(groupId, next);
@@ -5940,7 +6941,12 @@ function CompactRuntimeTranscriptGroup({ items, blocks }: { items: TranscriptIte
             spinning={summary.running}
           />
           <span className="compact-tool-label">{summary.label}</span>
-          {summary.errors > 0 && <span className="compact-tool-failures">{summary.errors} failed</span>}
+          {!expanded && livePreview && (
+            <>
+              <span className="activity-separator" aria-hidden="true">·</span>
+              <LiveActivityPreview className="tool-preview" value={livePreview} />
+            </>
+          )}
           {summary.interrupted > 0 && <span className="compact-tool-interrupted">{summary.interrupted} interrupted</span>}
         </button>
         {expanded && (
@@ -5951,7 +6957,9 @@ function CompactRuntimeTranscriptGroup({ items, blocks }: { items: TranscriptIte
                   <div className="compact-activity-row" key={item.id} data-parallel-batch={item.toolBatchId}>
                     {item.kind === "thinking"
                       ? <MemoThinkingTranscript item={item} />
-                      : <MemoToolTranscript item={item} compact />}
+                      : item.extensionMessage === true
+                        ? <MemoExtensionTranscript item={item} />
+                        : <MemoToolTranscript item={item} compact />}
                   </div>
                 ))}
               </div>
@@ -5978,15 +6986,29 @@ function RuntimeTranscriptGroup({ items }: { items: TranscriptItem[] }) {
         <div className="runtime-activity-row" key={item.id} data-parallel-batch={parallelBatch}>
           {item.kind === "thinking"
             ? <MemoThinkingTranscript item={item} />
-            : <MemoToolTranscript item={item} compact />}
+            : item.extensionMessage === true
+              ? <MemoExtensionTranscript item={item} />
+              : <MemoToolTranscript item={item} compact />}
         </div>
       ))}
     </div>
   );
 }
 
-function MessageMetadata({ item, responseModel, durationMs }: { item: TranscriptItem; responseModel?: string; durationMs?: number }) {
+function MessageBranchNavigation() {
   const actions = useContext(MessageActionsContext);
+  const nav = actions?.branchNavigation;
+  if (!nav || !actions?.canRegenerate) return null;
+  return <span className="message-branch-navigation" aria-label="Pi session branches">
+    <button type="button" className="message-meta-action" title="Previous session branch" aria-label="Previous session branch" disabled={nav.index <= 0} onClick={() => actions.onNavigateBranch(nav.targets[nav.index - 1])}><ChevronLeft size={14} aria-hidden="true" /></button>
+    <span title="Alternative branches within this Pi session">{nav.index < 0 ? `Branches (${nav.targets.length})` : `${nav.index + 1}/${nav.targets.length}`}</span>
+    <button type="button" className="message-meta-action" title="Next session branch" aria-label="Next session branch" disabled={nav.index === nav.targets.length - 1} onClick={() => actions.onNavigateBranch(nav.targets[nav.index + 1])}><ChevronRight size={14} aria-hidden="true" /></button>
+  </span>;
+}
+
+function MessageMetadata({ item, responseModel, durationMs, requestOnly = false }: { item: TranscriptItem; responseModel?: string; durationMs?: number; requestOnly?: boolean }) {
+  const actions = useContext(MessageActionsContext);
+  const regenerateTargetId = useContext(RegenerateTargetContext);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
   const copyFeedbackTimerRef = useRef<number | null>(null);
   useEffect(() => () => {
@@ -6005,21 +7027,39 @@ function MessageMetadata({ item, responseModel, durationMs }: { item: Transcript
   const readableDate = date && Number.isFinite(date.getTime()) ? formatSessionDate(timestamp) : "";
   const fullDate = date && Number.isFinite(date.getTime()) ? date.toLocaleString() : "";
   const modelName = responseModel ?? item.model;
-  const duration = formatResponseDuration(durationMs);
-  const forkable = item.kind === "user" && Boolean(item.entryId);
+  const duration = requestOnly ? "" : formatResponseDuration(durationMs ?? item.modelDurationMs);
+  const tokenSpeed = item.kind === "assistant" ? formatAssistantTps(assistantTokensPerSecond(item.modelOutputTokens, item.modelDurationMs, item.modelStopReason, item.state === "interrupted")) : "";
+  const forkable = !requestOnly && ((item.kind === "user" && Boolean(item.entryId || item.piUserForkIdentity)) || (
+    item.kind === "assistant" && Boolean(item.text.trim()) && actions?.canForkAssistant
+    && item.modelStopReason === "stop"
+  ));
+  const forkLabel = item.kind === "assistant" ? "Fork after this response" : "Fork from this user message";
+  const forkAriaLabel = item.kind === "assistant" ? "Fork conversation after this assistant response" : "Fork conversation from this user message";
   return (
     <div className="message-metadata" aria-label="Message details">
+      {item.state === "interrupted" && <span>Interrupted{modelName || tokenSpeed || readableDate || duration ? " ·" : ""}</span>}
       {modelName && <span className="message-metadata-model" title={item.provider ? `${item.provider} / ${modelName}` : modelName}>{modelName}</span>}
-      {modelName && readableDate && <span className="message-metadata-separator" aria-hidden="true">·</span>}
+      {modelName && tokenSpeed && <span className="message-metadata-separator" aria-hidden="true">·</span>}
+      {tokenSpeed && <span className="message-metadata-tps" title={`Average output tokens per second for this Pi model request (includes first-token latency)${item.modelOutputTokens !== undefined ? ` · ${item.modelOutputTokens.toLocaleString()} output tokens` : ""}`}>{tokenSpeed}</span>}
+      {requestOnly && item.modelOutputTokens !== undefined && <span title="Pi output tokens for this model request">{tokenSpeed ? "· " : ""}{item.modelOutputTokens.toLocaleString()} tokens</span>}
+      {(modelName || tokenSpeed) && readableDate && <span className="message-metadata-separator" aria-hidden="true">·</span>}
       {readableDate && <time title={fullDate} dateTime={date!.toISOString()}>{readableDate}</time>}
-      {duration && (modelName || readableDate) && <span className="message-metadata-separator" aria-hidden="true">·</span>}
+      {duration && (modelName || tokenSpeed || readableDate) && <span className="message-metadata-separator" aria-hidden="true">·</span>}
       {duration && <span className="message-metadata-duration" title="Pi response time, including tool calls">{duration}</span>}
-      {forkable && (
-        <button type="button" className="message-meta-action" title={actions?.canFork ? "Fork from this message" : "Fork unavailable during generation"} aria-label="Fork conversation from this message"
+      {forkable && actions && !actions.incognito && (
+        <button type="button" className="message-meta-action"
+          title={!actions?.canFork ? "Fork unavailable during generation" : forkLabel}
+          aria-label={forkAriaLabel}
           disabled={!actions?.canFork}
-          onClick={() => actions?.onFork(item.entryId!)}><GitFork size={14} aria-hidden="true" /></button>
+          onClick={() => actions?.onFork(item)}><GitFork size={14} aria-hidden="true" /></button>
       )}
-      <button type="button" className="message-meta-action"
+      {!requestOnly && item.kind === "assistant" && item.id === regenerateTargetId && <MessageBranchNavigation />}
+      {!requestOnly && item.kind === "assistant" && item.id === regenerateTargetId && actions?.canRegenerate && (
+        <button type="button" className="message-meta-action" title="Regenerate last response in this session"
+          aria-label="Regenerate last response" onClick={actions.onRegenerate}><RefreshCw size={14} aria-hidden="true" /></button>
+      )}
+      {!requestOnly && item.kind === "assistant" && <SpeechMessageAction id={item.id} text={item.text} />}
+      {!requestOnly && item.text.trim() && <button type="button" className="message-meta-action"
         title={copyStatus === "copied" ? "Copied" : copyStatus === "failed" ? "Could not copy" : "Copy message"}
         aria-label={copyStatus === "copied" ? "Message copied" : "Copy message text"}
         onClick={() => {
@@ -6028,8 +7068,51 @@ function MessageMetadata({ item, responseModel, durationMs }: { item: Transcript
             .catch((error) => { showCopyFeedback("failed"); console.warn("Copy message failed", error); });
         }}>
         {copyStatus === "copied" ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-      </button>
+      </button>}
     </div>
+  );
+}
+
+/** Visible custom messages are events, not tool executions. Reuse the tool
+ * surface without changing the item's native kind or RPC/session data. */
+function ExtensionTranscript({ item }: { item: TranscriptItem }) {
+  const [manualExpanded, setManualExpanded] = useState(() => toolExpandedOverrideById.get(item.id) ?? false);
+  const expanded = useContext(SearchTargetContext) === item.id || manualExpanded;
+  const preview = useMemo(() => leadingActivityPreview(extensionUiPlainText(item.text), { skipStructuralOnly: true })
+    || extensionUiPlainText(item.title || "Extension message"), [item.text, item.title]);
+  return (
+    <article className="tool extension-activity" data-message-id={item.id}>
+      <button
+        className="activity-header tool-header"
+        type="button"
+        data-reader-layout-interaction="true"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => {
+          const next = !expanded;
+          toolExpandedOverrideById.set(item.id, next);
+          setManualExpanded(next);
+        }}
+        aria-expanded={expanded}
+      >
+        <HoverSwapActivityIcon icon={Puzzle} hoverIcon={expanded ? ChevronDown : ChevronRight} />
+        <span className="activity-title">Extension</span>
+        <span className="activity-separator">·</span>
+        <span className="thinking-preview" title={preview}>{preview}</span>
+      </button>
+      {expanded && (
+        <div className="tool-details">
+          <div className="tool-detail-section">
+            <div className="tool-detail-label">Output</div>
+            <div className="extension-content">
+              <ToolOutputContent text={extensionOutputJson(item)} toolName="Extension" args={{ language: "json" }} />
+              {item.extensionContent?.map((part, index) => part.type === "image"
+                ? <InlineMessageImage key={index} data={part.data} mimeType={part.mimeType} index={index} />
+                : null)}
+            </div>
+          </div>
+        </div>
+      )}
+    </article>
   );
 }
 
@@ -6046,16 +7129,18 @@ function Transcript({ item, responseModel, assistantDurationMs, showAssistantMet
     );
   }
   if (item.kind === "assistant") {
+    if (!isRenderableTranscriptItem(item)) return null;
     return (
-      <article className="message assistant" data-message-id={item.id}>
-        <Markdown messageId={item.id}>{item.text || "…"}</Markdown>
-        {showAssistantMetadata && <MessageMetadata item={item} durationMs={assistantDurationMs} />}
+      <article className={`message assistant${item.state === "interrupted" ? " interrupted-assistant" : ""}`} data-message-id={item.id}>
+        <Markdown messageId={item.id}>{item.text}</Markdown>
+        {showAssistantMetadata ? <MessageMetadata item={item} durationMs={assistantDurationMs} /> : item.modelStopReason && <SpeechMessageAction id={item.id} text={item.text} />}
       </article>
     );
   }
   if (item.kind === "thinking") return <MemoThinkingTranscript item={item} />;
   if (item.kind === "tool") return <MemoToolTranscript item={item} />;
   if (item.kind === "retry") return <MemoRetryTranscript item={item} />;
+  if (item.extensionMessage === true) return <MemoExtensionTranscript item={item} />;
   return (
     <article className={`notice ${item.kind}`} data-message-id={item.id}>
       {item.title && <strong>{item.title}</strong>}
@@ -6066,6 +7151,7 @@ function Transcript({ item, responseModel, assistantDurationMs, showAssistantMet
 
 const MemoThinkingTranscript = memo(ThinkingTranscript);
 const MemoRetryTranscript = memo(RetryTranscript);
+const MemoExtensionTranscript = memo(ExtensionTranscript);
 const MemoToolTranscript = memo(ToolTranscript);
 const MemoTranscript = memo(Transcript);
 const MemoRuntimeTranscriptGroup = memo(RuntimeTranscriptGroup);
@@ -6175,37 +7261,87 @@ function AgentItemsView({ items, activeSemiCompactGroupKey, lastAssistantId, ass
 const MemoAgentItems = memo(AgentItemsView);
 
 /** Keep manually opened work details across virtualized unmounts, like the
- * existing Compact Used disclosures. No animation: old content may be tall. */
+ * existing Compact Used disclosures. Only the live-to-settled automatic fold
+ * animates; manual toggles and restored historical turns remain immediate. */
 const completedWorkExpandedByTurn = new Map<string, boolean>();
+type AutomaticWorkCollapsePhase = "entering" | "closing" | null;
 
-function CompletedWorkDisclosure({ turnKey, earlier, durationMs }: {
+function CompletedWorkDisclosure({ turnKey, earlier, durationMs, footer, animateOnSettle = false, defaultExpanded = false }: {
   turnKey: string;
   earlier: TranscriptItem[];
   durationMs?: number;
+  footer?: { item: TranscriptItem; durationMs?: number };
+  animateOnSettle?: boolean;
+  defaultExpanded?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(() => completedWorkExpandedByTurn.get(turnKey) ?? false);
+  const [manualExpanded, setManualExpanded] = useState(() => completedWorkExpandedByTurn.get(turnKey));
+  const expanded = manualExpanded ?? defaultExpanded;
+  const [autoCollapsePhase, setAutoCollapsePhase] = useState<AutomaticWorkCollapsePhase>(() =>
+    animateOnSettle && !(completedWorkExpandedByTurn.get(turnKey) ?? defaultExpanded) ? "entering" : null,
+  );
+
+  useEffect(() => {
+    if (autoCollapsePhase !== "entering") return;
+    // First paint the previous live activity at full height, then collapse it
+    // using the same grid-track technique as Semi Compact's Used transition.
+    const frame = window.requestAnimationFrame(() => setAutoCollapsePhase((current) => current === "entering" ? "closing" : current));
+    return () => window.cancelAnimationFrame(frame);
+  }, [autoCollapsePhase]);
+
+  useEffect(() => {
+    if (autoCollapsePhase !== "closing") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      setAutoCollapsePhase(null);
+      return;
+    }
+    // A virtual row can leave the viewport before transitionend fires. Never
+    // retain the expanded (potentially large) subtree after the transition.
+    const timeout = window.setTimeout(() => setAutoCollapsePhase((current) => current === "closing" ? null : current), 360);
+    return () => window.clearTimeout(timeout);
+  }, [autoCollapsePhase]);
+
   const duration = formatResponseDuration(durationMs);
   const label = duration ? `Worked for ${duration}` : "Work details";
+  const renderEarlier = expanded || autoCollapsePhase !== null;
   return (
     <div className="completed-work-disclosure">
-      <button
-        type="button"
-        className="compact-tool-summary completed-work-summary"
-        data-reader-layout-interaction="true"
-        aria-label={`${label}, ${expanded ? "hide" : "show"} earlier activity`}
-        aria-expanded={expanded}
-        onClick={() => {
-          const next = !expanded;
-          completedWorkExpandedByTurn.set(turnKey, next);
-          setExpanded(next);
-        }}
-      >
-        <ChevronIcon expanded={expanded} />
-        <span className="compact-tool-label">{label}</span>
-      </button>
-      {expanded && (
-        <div className="completed-work-details">
-          <MemoAgentItems items={earlier} activeSemiCompactGroupKey={null} />
+      <div className="completed-work-header">
+        <button
+          type="button"
+          className="compact-tool-summary completed-work-summary"
+          data-reader-layout-interaction="true"
+          aria-label={`${label}, ${expanded ? "hide" : "show"} earlier activity`}
+          aria-expanded={expanded}
+          onClick={() => {
+            const next = !expanded;
+            setAutoCollapsePhase(null);
+            completedWorkExpandedByTurn.set(turnKey, next);
+            setManualExpanded(next);
+          }}
+        >
+          <ChevronIcon expanded={expanded || autoCollapsePhase === "entering"} />
+          <span className="compact-tool-label">{label}</span>
+        </button>
+        {footer && <div className="work-inline-metadata">
+          <MessageMetadata item={{ ...footer.item, kind: "assistant", text: "" }} durationMs={footer.durationMs} />
+        </div>}
+      </div>
+      {renderEarlier && (
+        <div
+          className={`completed-work-reveal${autoCollapsePhase ? ` is-${autoCollapsePhase}` : ""}${expanded ? " is-manually-expanded" : ""}`}
+          aria-hidden={!expanded}
+          inert={!expanded}
+          onTransitionEnd={(event) => {
+            if (event.target === event.currentTarget && event.propertyName === "grid-template-rows" && autoCollapsePhase === "closing") {
+              setAutoCollapsePhase(null);
+            }
+          }}
+        >
+          <div className="completed-work-reveal-inner">
+            <div className="completed-work-details">
+              <MemoAgentItems items={earlier} activeSemiCompactGroupKey={null} />
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -6213,22 +7349,48 @@ function CompletedWorkDisclosure({ turnKey, earlier, durationMs }: {
 }
 const MemoCompletedWorkDisclosure = memo(CompletedWorkDisclosure);
 
-function TranscriptTurnView({ turn, activeSemiCompactGroupKey, suppressAssistantMetadata, suppressCompletedWork }: {
+function TranscriptTurnView({ turn, activeSemiCompactGroupKey, suppressAssistantMetadata, suppressCompletedWork, earlierRunSegment = false }: {
   turn: TranscriptTurn;
   activeSemiCompactGroupKey: string | null;
   suppressAssistantMetadata: boolean;
   suppressCompletedWork: boolean;
+  earlierRunSegment?: boolean;
 }) {
   const { timelineMode } = useContext(ActivityDisplaySettingsContext);
   const responseModel = turn.agentItems.find((item) => item.kind === "assistant" && item.model)?.model;
-  const lastAssistantId = !suppressAssistantMetadata ? finalAssistantMessage(turn)?.id : undefined;
+  const requestMetadata = !suppressAssistantMetadata && !suppressCompletedWork ? finalRequestMetadata(turn) : undefined;
+  const segmentMetadata = earlierRunSegment ? earlierSegmentRequestMetadata(turn) : undefined;
+  const lastAssistantId = requestMetadata?.kind === "assistant" && isRenderableTranscriptItem(requestMetadata) ? requestMetadata.id : undefined;
+  const visibleAgentItems = useMemo(() => turn.agentItems.filter(isRenderableTranscriptItem), [turn.agentItems]);
   const assistantDurationMs = turnResponseDurationMs(turn);
   // Pi can finish a model request and continue tool/reasoning activity. Only
   // show "Worked for" after the *whole agent run* settles, never mid-stream.
   const completedWork = useMemo(() => completedWorkDisclosure(
-    turn.agentItems, timelineMode, suppressAssistantMetadata || suppressCompletedWork,
-  ), [turn.agentItems, timelineMode, suppressAssistantMetadata, suppressCompletedWork]);
+    visibleAgentItems, timelineMode, suppressAssistantMetadata || suppressCompletedWork,
+  ), [visibleAgentItems, timelineMode, suppressAssistantMetadata, suppressCompletedWork]);
+  const workFooter = completedWork && requestMetadata && !completedWork.visible.some(item => item.id === lastAssistantId)
+    ? { item: requestMetadata, durationMs: assistantDurationMs } : undefined;
+  const runtimeMetadata = requestMetadata && !lastAssistantId && !workFooter ? requestMetadata : undefined;
+  const regenerateTargetId = useContext(RegenerateTargetContext);
+  // An empty, user-initiated request may still need a real interruption /
+  // regenerate status. Never attach one to an extension-only segment.
+  const runtimeMetadataTitle = runtimeMetadata ? [
+    runtimeMetadata.state === "interrupted" || runtimeMetadata.modelStopReason === "aborted" ? "Interrupted" : "",
+    runtimeMetadata.model,
+    formatAssistantTps(assistantTokensPerSecond(runtimeMetadata.modelOutputTokens, runtimeMetadata.modelDurationMs, runtimeMetadata.modelStopReason, runtimeMetadata.state === "interrupted")),
+    formatSessionDate(runtimeMetadata.timestamp),
+    formatResponseDuration(assistantDurationMs),
+  ].filter(Boolean).join(" · ") : undefined;
+  const showExplicitStatus = Boolean(runtimeMetadata && turn.userItems.length &&
+    (runtimeMetadata.id === regenerateTargetId || (!visibleAgentItems.length && runtimeMetadataTitle)));
   const foldWork = completedWork !== null;
+  const keepWorkOpen = completedWork !== null && keepInterruptedWorkOpen(completedWork.earlier, turn.agentItems);
+  // The active turn was already mounted and unfolded during Pi generation.
+  // Animate only its first transition to the settled disclosure; no animation
+  // for history hydration, mode switches, or virtualization remounts.
+  const wasUnsettledRef = useRef(suppressCompletedWork);
+  const animateCompletedWork = shouldAnimateCompletedWork(wasUnsettledRef.current, suppressCompletedWork, foldWork);
+  wasUnsettledRef.current = suppressCompletedWork;
   return (
     <div className="transcript-turn">
       {turn.userItems.length > 0 && (
@@ -6236,12 +7398,20 @@ function TranscriptTurnView({ turn, activeSemiCompactGroupKey, suppressAssistant
           {turn.userItems.map((item) => <MemoTranscript key={item.id} item={item} responseModel={responseModel} />)}
         </div>
       )}
-      {turn.agentItems.length > 0 && (
-        <div className="transcript-turn-agent">
-          {foldWork && <MemoCompletedWorkDisclosure turnKey={turn.key} earlier={completedWork!.earlier} durationMs={assistantDurationMs} />}
-          {foldWork
+      {(visibleAgentItems.length > 0 || showExplicitStatus || segmentMetadata) && (
+        <div className="transcript-turn-agent" title={runtimeMetadataTitle || undefined}>
+          {foldWork && <MemoCompletedWorkDisclosure turnKey={turn.key} earlier={completedWork!.earlier} durationMs={assistantDurationMs} footer={workFooter} animateOnSettle={animateCompletedWork && !keepWorkOpen} defaultExpanded={keepWorkOpen} />}
+          {turn.independentEvent
+            ? visibleAgentItems.map(item => <MemoTranscript key={item.id} item={item} />)
+            : foldWork
             ? completedWork!.visible.length > 0 && <MemoAgentItems items={completedWork!.visible} activeSemiCompactGroupKey={null} lastAssistantId={lastAssistantId} assistantDurationMs={assistantDurationMs} />
-            : <MemoAgentItems items={turn.agentItems} activeSemiCompactGroupKey={activeSemiCompactGroupKey} lastAssistantId={lastAssistantId} assistantDurationMs={assistantDurationMs} />}
+            : <MemoAgentItems items={visibleAgentItems} activeSemiCompactGroupKey={activeSemiCompactGroupKey} lastAssistantId={lastAssistantId} assistantDurationMs={assistantDurationMs} />}
+          {segmentMetadata && <div className="segment-request-metadata">
+            <MessageMetadata item={{ ...segmentMetadata, kind: "assistant", text: "" }} requestOnly />
+          </div>}
+          {showExplicitStatus && runtimeMetadata && <div className="message assistant empty-run-status">
+            <MessageMetadata item={{ ...runtimeMetadata, kind: "assistant", text: "" }} durationMs={assistantDurationMs} />
+          </div>}
         </div>
       )}
     </div>
@@ -6251,28 +7421,186 @@ function TranscriptTurnView({ turn, activeSemiCompactGroupKey, suppressAssistant
 const MemoTranscriptTurn = memo(
   TranscriptTurnView,
   (previous, next) => previous.turn.key === next.turn.key
+    && previous.turn.runId === next.turn.runId
+    && previous.turn.independentEvent === next.turn.independentEvent
     && previous.activeSemiCompactGroupKey === next.activeSemiCompactGroupKey
     && previous.suppressAssistantMetadata === next.suppressAssistantMetadata
     && previous.suppressCompletedWork === next.suppressCompletedWork
+    && previous.earlierRunSegment === next.earlierRunSegment
     && transcriptItemsShallowEqual(previous.turn.userItems, next.turn.userItems)
     && transcriptItemsShallowEqual(previous.turn.agentItems, next.turn.agentItems),
 );
 
-const TRANSCRIPT_TURN_GAP_PX = 32;
+function GenerationStatusText({ status }: { status: GenerationStatus | null }) {
+  const label = useRetryCountdownLabel(typeof status === "object" && status !== null
+    ? status : { label: status ?? "Working", separator: "" });
+  return <span className="generating-gradient-text"><span>{label}</span><span className="generation-shimmer-highlight" aria-hidden="true">{label}</span></span>;
+}
+
 const TRANSCRIPT_VIRTUAL_OVERSCAN = 8;
+
+const noopPreviewInteraction = () => {};
+const noPreviewCommands: CommandInfo[] = [];
+
+/** Saved history is loaded independently of the live transcript and never
+ * participates in its auto-follow, event handling, or composer ownership. */
+function SavedConversationPreview({ directory, session, projectLoading, projectError, activitySettings, piVersion,
+  searchEnabled, runtimeBusy, runtimeTitle, onReturn, onActivate }: {
+  directory: string; session: SessionInfo | null; projectLoading: boolean; projectError: string | null;
+  activitySettings: ActivityDisplaySettings; piVersion: string | null; searchEnabled: boolean;
+  runtimeBusy: boolean; runtimeTitle: string; onReturn: () => void; onActivate: () => void;
+}) {
+  const [snapshot, setSnapshot] = useState<{ items: TranscriptItem[]; error: string | null } | null>(null);
+  const transcriptRef = useRef<HTMLElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const path = session?.path;
+  const [restoreViewport, setRestoreViewport] = useState<ReloadViewport | null>(() => {
+    if (!path) return null;
+    try {
+      const saved = readSessionViewport(window.sessionStorage, directory, path);
+      if (saved) return saved;
+    } catch {}
+    return { cwd: directory, session: path, scrollTop: 0, atBottom: true, savedAt: Date.now() };
+  });
+  const restoringRef = useRef(Boolean(restoreViewport));
+  const [showBottomButton, setShowBottomButton] = useState(false);
+  const lastSavedAt = useRef(0);
+
+  const savePreviewViewport = useCallback((transcript = transcriptRef.current) => {
+    if (!path || !transcript || restoringRef.current) return;
+    const atBottom = shouldResumeAutoFollow(chatDistanceFromBottom(transcript));
+    try {
+      persistSessionViewport(window.sessionStorage, {
+        cwd: directory, session: path, scrollTop: Math.max(0, transcript.scrollTop), atBottom,
+        anchor: atBottom ? null : captureTranscriptViewportAnchor(transcript),
+      });
+    } catch {}
+  }, [directory, path]);
+
+  const syncPreviewBottomButton = useCallback(() => {
+    const transcript = transcriptRef.current;
+    setShowBottomButton(Boolean(transcript && shouldShowScrollToBottomButton(chatDistanceFromBottom(transcript))));
+  }, []);
+
+  const handlePreviewScroll = useCallback(() => {
+    syncPreviewBottomButton();
+    if (!restoringRef.current && Date.now() - lastSavedAt.current >= 250) {
+      lastSavedAt.current = Date.now();
+      savePreviewViewport();
+    }
+  }, [savePreviewViewport, syncPreviewBottomButton]);
+
+  const finishPreviewRestore = useCallback(() => {
+    restoringRef.current = false;
+    setRestoreViewport(null);
+    syncPreviewBottomButton();
+    savePreviewViewport();
+  }, [savePreviewViewport, syncPreviewBottomButton]);
+
+  const jumpPreviewToBottom = useCallback(() => {
+    const transcript = transcriptRef.current;
+    if (!path || !transcript) return;
+    restoringRef.current = true;
+    setShowBottomButton(false);
+    transcript.scrollTop = stickyScrollTarget(transcript);
+    setRestoreViewport({ cwd: directory, session: path, scrollTop: transcript.scrollTop, atBottom: true, savedAt: Date.now() });
+  }, [directory, path]);
+
+  // Capture the final viewport synchronously on navigation, even if the last
+  // scroll event fell inside the persistence throttle. Never save a loading or
+  // partially restored viewport over the edit-mode position.
+  useLayoutEffect(() => {
+    const transcript = transcriptRef.current;
+    const content = contentRef.current;
+    if (!transcript || !content) return;
+    const observer = new ResizeObserver(syncPreviewBottomButton);
+    observer.observe(transcript);
+    observer.observe(content);
+    syncPreviewBottomButton();
+    return () => {
+      observer.disconnect();
+      savePreviewViewport(transcript);
+    };
+  }, [snapshot, savePreviewViewport, syncPreviewBottomButton]);
+
+  useEffect(() => {
+    const save = () => savePreviewViewport();
+    window.addEventListener("beforeunload", save);
+    return () => window.removeEventListener("beforeunload", save);
+  }, [savePreviewViewport]);
+
+  useEffect(() => {
+    if (!path) return;
+    let cancelled = false;
+    void invoke<{ entries: unknown; leafId: unknown }>("read_saved_session", { path, cwd: directory })
+      .then(({ entries, leafId }) => {
+        if (cancelled) return;
+        const records = historyRecordsFromSessionEntries(entries, leafId);
+        setSnapshot({ items: historyToTranscript(records), error: null });
+      }).catch(error => { if (!cancelled) setSnapshot({ items: [], error: String(error) }); });
+    return () => { cancelled = true; };
+  }, [directory, path]);
+  const error = projectError ?? snapshot?.error;
+  const loading = projectLoading || Boolean(path && !snapshot);
+  return <section className="saved-conversation-browser" aria-label="Read-only saved conversation">
+    <div className="saved-conversation-transcript">
+      {error ? <p className="saved-conversation-placeholder" role="alert">Could not read saved conversation: {error}</p>
+        : loading ? <p className="saved-conversation-placeholder" role="status">Loading conversation…</p>
+        : !snapshot?.items.length ? <p className="saved-conversation-placeholder">{path ? "No saved messages" : "No saved conversations in this project"}</p>
+        : <WorkingDirectoryContext.Provider value={directory}>
+            <ActivityDisplaySettingsContext.Provider value={activitySettings}>
+              <MessageActionsContext.Provider value={null}>
+                <TranscriptView items={snapshot.items} timelineMode={activitySettings.timelineMode}
+                  historyLoading={false} piVersion={piVersion} commands={noPreviewCommands} isStreaming={false}
+                  activeRunFirstUserId={null} activeRunId={null} generationStatus={null}
+                  followLatest={Boolean(restoreViewport?.atBottom)} disableVirtualizerScrollCorrection={Boolean(restoreViewport)}
+                  foregroundRefreshToken={0} searchEnabled={searchEnabled} transcriptRef={transcriptRef}
+                  restoreViewport={restoreViewport} onRestoreScroll={finishPreviewRestore}
+                  transcriptContentRef={contentRef} onSearchNavigate={finishPreviewRestore} onScroll={handlePreviewScroll}
+                  onWheel={noopPreviewInteraction} onPointerDown={noopPreviewInteraction} />
+              </MessageActionsContext.Provider>
+            </ActivityDisplaySettingsContext.Provider>
+          </WorkingDirectoryContext.Provider>}
+      {showBottomButton && !loading && !error && Boolean(snapshot?.items.length) && !restoreViewport && (
+        <div className="scroll-to-bottom-anchor">
+          <button className="scroll-to-bottom-button" type="button" onClick={jumpPreviewToBottom}
+            title="Scroll to bottom" aria-label="Scroll to bottom">
+            <ChevronDown size={17} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </div>
+    <div className="saved-conversation-bar">
+      <div className="saved-conversation-status" role="status">
+        <span>Read-only · Saved history</span>
+        <span className="saved-conversation-runtime" title={runtimeTitle}>{runtimeBusy && <Loader2 size={14} className="session-working-spinner" aria-hidden="true"/>}{runtimeBusy ? "Working in: " : "Pi is idle · "}{runtimeTitle}</span>
+      </div>
+      <div className="saved-conversation-actions">
+        <button type="button" onClick={() => { savePreviewViewport(); onReturn(); }}>Return to {runtimeBusy ? "running" : "active"} chat</button>
+        {session && <button type="button" className="primary" disabled={runtimeBusy || loading || Boolean(error)} onClick={() => { savePreviewViewport(); onActivate(); }}>Continue here</button>}
+      </div>
+    </div>
+  </section>;
+}
 
 type TranscriptViewProps = {
   items: TranscriptItem[];
   timelineMode: TimelineMode;
   historyLoading: boolean;
   piVersion: string | null;
+  piRelease?: PiRelease | null;
   commands: CommandInfo[];
   isStreaming: boolean;
   activeRunFirstUserId: string | null;
+  activeRunId: string | null;
   generationStatus: GenerationStatus | null;
+  followLatest?: boolean;
   disableVirtualizerScrollCorrection: boolean;
-  restoreScrollTop?: number | null;
+  foregroundRefreshToken: number;
+  restoreViewport?: ReloadViewport | null;
   onRestoreScroll?: () => void;
+  onSearchNavigate: () => void;
+  searchEnabled: boolean;
   transcriptRef: RefObject<HTMLElement | null>;
   transcriptContentRef: RefObject<HTMLDivElement | null>;
   onScroll: () => void;
@@ -6285,23 +7613,58 @@ const TranscriptView = memo(function TranscriptView({
   timelineMode,
   historyLoading,
   piVersion,
+  piRelease,
   commands,
   isStreaming,
   activeRunFirstUserId,
+  activeRunId,
   generationStatus,
+  followLatest = false,
   disableVirtualizerScrollCorrection,
-  restoreScrollTop,
+  foregroundRefreshToken,
+  restoreViewport,
   onRestoreScroll,
+  onSearchNavigate,
+  searchEnabled,
   transcriptRef,
   transcriptContentRef,
   onScroll,
   onWheel,
   onPointerDown,
 }: TranscriptViewProps) {
-  const turns = useMemo(() => buildTranscriptTurns(items), [items]);
+  const rawTurns = useMemo(() => buildTranscriptTurns(items), [items]);
+  const turns = useMemo(() => renderableTranscriptTurns(rawTurns), [rawTurns]);
+  const regenerateTargetId = latestRegenerationTarget(rawTurns, isStreaming);
+  const displaySettings = useContext(ActivityDisplaySettingsContext);
+  const fullSearchSettings = useMemo(() => ({ ...displaySettings, timelineMode: "full" as const }), [displaySettings]);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchFocusRequest, setSearchFocusRequest] = useState(0);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchIndex, setSearchIndex] = useState(0);
+  const [searchNavigation, setSearchNavigation] = useState(0);
+  const searchMatches = useMemo(() => searchOpen ? searchConversation(turns, searchQuery) : [], [turns, searchOpen, searchQuery]);
+  const selectedIndex = Math.min(searchIndex, Math.max(0, searchMatches.length - 1));
+  const searchMatch = searchMatches[selectedIndex];
+  const searchTurnKey = searchMatch?.turnKey;
+  const searchItemId = searchMatch?.itemId;
+  const closeSearch = useCallback(() => { setSearchOpen(false); setSearchQuery(""); setSearchIndex(0); }, []);
+  useEffect(() => {
+    if (!searchEnabled) { closeSearch(); return; }
+    const handleFind = (event: globalThis.KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        setSearchOpen(true);
+        setSearchFocusRequest((value) => value + 1);
+      }
+    };
+    window.addEventListener("keydown", handleFind);
+    return () => window.removeEventListener("keydown", handleFind);
+  }, [closeSearch, searchEnabled]);
+
   const liveRunFirstTurnIndex = useMemo(() => isStreaming
     ? firstUnsettledTurnIndex(turns, activeRunFirstUserId)
     : -1, [turns, isStreaming, activeRunFirstUserId]);
+  const lastRunTurnIndices = useMemo(() => lastTurnIndexByRun(turns), [turns]);
   const liveActivity = useMemo(() => timelineMode === "semi-compact" ? activeSemiCompactActivity(turns, isStreaming) : null, [turns, timelineMode, isStreaming]);
   const turnsRef = useRef(turns);
   turnsRef.current = turns;
@@ -6313,19 +7676,30 @@ const TranscriptView = memo(function TranscriptView({
   const estimateSize = useCallback((index: number) => {
     const turn = turnsRef.current[index];
     if (!turn) return 64;
-    return measuredHeightsRef.current.get(turn.key) ?? estimateTranscriptTurnHeight(turn);
+    return measuredHeightsRef.current.get(turn.key) ?? (estimateTranscriptTurnHeight(turn) + transcriptTurnGap(turnsRef.current, index));
   }, []);
 
-  const getItemKey = useCallback((index: number) => turnsRef.current[index]?.key ?? index, []);
+  // Invalidate TanStack's measurement keys when the turn structure changes,
+  // not on every token. A steer can insert a row without any scroll event.
+  const turnKeySignature = JSON.stringify(turns.map((turn) => turn.key));
+  const getItemKey = useCallback((index: number) => turnsRef.current[index]?.key ?? index, [turnKeySignature]);
 
   const measureTranscriptRow = useCallback((element: HTMLDivElement) => {
     const rawHeight = element.getBoundingClientRect().height;
     const key = element.dataset.turnKey;
-    if (!key || !Number.isFinite(rawHeight) || rawHeight <= 0) return rawHeight;
+    if (!key || !Number.isFinite(rawHeight) || rawHeight <= 0) {
+      // Hidden/unattached rows may report zero. Never poison the virtualizer
+      // with that transient geometry: it would erase the turn from its range.
+      const index = Number(element.dataset.index);
+      return stableTranscriptRowHeight(rawHeight, estimateSize(index));
+    }
 
     measuredHeightsRef.current.set(key, rawHeight);
     return rawHeight;
-  }, []);
+  }, [estimateSize]);
+
+  const rangeExtractor = useCallback((range: Parameters<typeof defaultRangeExtractor>[0]) =>
+    includeTranscriptTail(defaultRangeExtractor(range), range.count, followLatest), [followLatest]);
 
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: turns.length,
@@ -6333,40 +7707,84 @@ const TranscriptView = memo(function TranscriptView({
     estimateSize,
     measureElement: measureTranscriptRow,
     overscan: TRANSCRIPT_VIRTUAL_OVERSCAN,
-    gap: TRANSCRIPT_TURN_GAP_PX,
+    rangeExtractor,
+    gap: 0,
     scrollMargin,
     getItemKey,
     useFlushSync: false,
-    // Keep virtual rows transform-free. The old Electron Molten Forge used
-    // TanStack Virtual's position mode specifically because transformed
-    // ancestors break sticky code headers (and viewport-fixed descendants).
-    directDomUpdates: true,
-    directDomUpdatesMode: "position",
+    // Virtualize the range, not the positions of mounted rows. Browser flow
+    // handles their real heights even before ResizeObserver updates estimates.
   });
 
-  // Restore the reader's numeric offset after Pi history and the virtual list
-  // have mounted. Retry briefly while TanStack measures actual row heights;
-  // never turn on auto-follow or replace the transcript virtualization.
   useLayoutEffect(() => {
-    if (restoreScrollTop == null || !Number.isFinite(restoreScrollTop) || historyLoading || turns.length === 0) return;
-    const scrollElement = transcriptRef.current;
-    if (!scrollElement) return;
+    if (!searchEnabled || !searchOpen || !searchTurnKey || !searchItemId) return;
+    const turnIndex = turnsRef.current.findIndex((turn) => turn.key === searchTurnKey);
+    if (turnIndex < 0) return;
+    onSearchNavigate();
+    virtualizer.scrollToIndex(turnIndex, { align: "start" });
     let frame = 0;
     let attempts = 0;
-    const restore = () => {
-      virtualizer.scrollToOffset(restoreScrollTop, { align: "start" });
-      attempts += 1;
-      if (attempts < 12) frame = window.requestAnimationFrame(restore);
-      else onRestoreScroll?.();
+    let highlighted: HTMLElement | null = null;
+    const findRow = () => {
+      const viewport = transcriptRef.current;
+      if (!viewport) return;
+      const target = viewport.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(searchItemId)}"]`);
+      if (target) {
+        highlighted = target;
+        target.dataset.searchMatch = "true";
+        const top = target.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+        viewport.scrollTop += top - 120;
+        return;
+      }
+      if (++attempts < 12) frame = window.requestAnimationFrame(findRow);
     };
-    frame = window.requestAnimationFrame(restore);
-    return () => window.cancelAnimationFrame(frame);
-  }, [restoreScrollTop, historyLoading, turns.length, transcriptRef, virtualizer, onRestoreScroll]);
+    frame = window.requestAnimationFrame(findRow);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      if (highlighted) delete highlighted.dataset.searchMatch;
+    };
+  }, [searchEnabled, searchOpen, searchTurnKey, searchItemId, searchNavigation, onSearchNavigate, transcriptRef, virtualizer]);
 
+  // Restore by the logical visible message, not solely by an offset into
+  // estimated virtual heights. A numeric fallback handles deleted messages.
+  // The bounded settling window corrects late Markdown/CodeMirror measurements
+  // before we hand scroll ownership back to normal reader interaction.
   useLayoutEffect(() => {
+    if (!restoreViewport || historyLoading || turns.length === 0) return;
+    const scrollElement = transcriptRef.current;
+    if (!scrollElement) return;
+
+    const anchor = restoreViewport.anchor;
+    const turnIndex = anchor ? turns.findIndex((turn) =>
+      [...turn.userItems, ...turn.agentItems].some((item) => item.id === anchor.messageId)) : -1;
+    return restoreTranscriptViewport({
+      scrollElement, restoreViewport, turnIndex, turnCount: turns.length,
+      scrollToIndex: (index, options) => virtualizer.scrollToIndex(index, options),
+      scrollToOffset: (offset, options) => virtualizer.scrollToOffset(offset, options),
+      onRestoreScroll,
+    });
+  }, [restoreViewport, historyLoading, turns, transcriptRef, virtualizer, onRestoreScroll]);
+
+  const remeasureMountedTurns = useCallback(() => {
     measuredHeightsRef.current.clear();
     virtualizer.measure();
-  }, [timelineMode, virtualizer]);
+    // Resetting estimates does not necessarily trigger a fresh ResizeObserver
+    // delivery for already mounted rows with unchanged dimensions.
+    listRef.current?.querySelectorAll<HTMLDivElement>(":scope > .virtual-transcript-row").forEach(row => virtualizer.measureElement(row));
+  }, [virtualizer]);
+
+  useLayoutEffect(() => {
+    remeasureMountedTurns();
+  }, [timelineMode, remeasureMountedTurns]);
+
+  useLayoutEffect(() => {
+    if (!foregroundRefreshToken || !isStreaming) return;
+    // Backgrounded WebView2 and the hidden Settings workspace can resume
+    // with stale virtual row sizes. The normal live bottom-follow controller
+    // owns the scroll position; this only recomputes the list geometry.
+    remeasureMountedTurns();
+  }, [foregroundRefreshToken, isStreaming, remeasureMountedTurns]);
+
 
   // Molten Forge owns transcript scroll position while Pi is streaming: the
   // original Electron moving-bottom rAF lerp owns live follow, while
@@ -6374,15 +7792,12 @@ const TranscriptView = memo(function TranscriptView({
   // scroll writes. The only reader-anchor correction is the bounded final
   // visual flush. TanStack Virtual must not become a second scroll writer during
   // either interval.
-  // Outside those intervals its normal row-size correction is restored.
-  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = disableVirtualizerScrollCorrection
+  // Keep correction disabled at the idle live bottom too: late Markdown and
+  // Worked-for collapse measurements must not compete with the bottom loop.
+  // Normal TanStack correction remains available to idle manual readers.
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = disableVirtualizerScrollCorrection || shouldRenderAllTurns(turns.length)
     ? () => false
     : undefined;
-
-  const setListElement = useCallback((element: HTMLDivElement | null) => {
-    listRef.current = element;
-    virtualizer.containerRef(element);
-  }, [virtualizer]);
 
   useEffect(() => {
     if (transcriptRef.current) setScrollElementReady(true);
@@ -6402,14 +7817,15 @@ const TranscriptView = memo(function TranscriptView({
 
     let previousWidth = list.getBoundingClientRect().width;
     const measure = () => {
-      const nextMargin = list.getBoundingClientRect().top - scrollElement.getBoundingClientRect().top + scrollElement.scrollTop;
+      const rect = list.getBoundingClientRect();
+      const width = rect.width;
+      if (width <= 0 || scrollElement.clientHeight <= 0) return;
+      const nextMargin = rect.top - scrollElement.getBoundingClientRect().top + scrollElement.scrollTop;
       setScrollMargin((previous) => Math.abs(previous - nextMargin) < 1 ? previous : nextMargin);
 
-      const width = list.getBoundingClientRect().width;
       if (Math.abs(width - previousWidth) >= 1) {
         previousWidth = width;
-        measuredHeightsRef.current.clear();
-        virtualizer.measure();
+        remeasureMountedTurns();
       }
     };
 
@@ -6418,9 +7834,15 @@ const TranscriptView = memo(function TranscriptView({
     observer.observe(scrollElement);
     observer.observe(list);
     return () => observer.disconnect();
-  }, [transcriptRef, virtualizer]);
+  }, [transcriptRef, remeasureMountedTurns, turns.length > 0]);
 
   const virtualItems = virtualizer.getVirtualItems();
+  const flowSpacing = transcriptFlowSpacing(virtualItems, scrollMargin, virtualizer.getTotalSize());
+  // Short chats do not benefit from an estimated viewport. Keep every turn in
+  // flow, including before the first viewport measurement. Large histories
+  // still virtualize unmounted turns, and huge messages virtualize internally.
+  const renderAllTurns = shouldRenderAllTurns(turns.length);
+  const renderedTurns = renderAllTurns ? turns.map((turn, index) => ({ key: turn.key, index })) : virtualItems;
   const isEmpty = items.length === 0 && !historyLoading;
   const isHistoryLoading = items.length === 0 && historyLoading;
 
@@ -6451,50 +7873,61 @@ const TranscriptView = memo(function TranscriptView({
   }, [isEmpty, transcriptRef]);
 
   return (
+    <>
+    {searchOpen && searchEnabled && <ConversationSearch query={searchQuery} count={searchMatches.length} index={selectedIndex} match={searchMatch} focusRequest={searchFocusRequest}
+      onQuery={(query) => { setSearchQuery(query); setSearchIndex(0); setSearchNavigation((value) => value + 1); }}
+      onMove={(direction) => { setSearchIndex(nextConversationMatch(selectedIndex, searchMatches.length, direction)); setSearchNavigation((value) => value + 1); }}
+      onClose={closeSearch} />}
+    <RegenerateTargetContext.Provider value={regenerateTargetId}>
     <section className={`transcript${isEmpty ? " transcript-empty" : ""}${isHistoryLoading ? " transcript-history-loading" : ""}`} ref={transcriptRef} onScroll={onScroll} onWheel={onWheel} onPointerDown={onPointerDown}>
       <div className="transcript-content" ref={transcriptContentRef}>
         {isEmpty ? (
           <div className="empty-state">
-            <PiStartupWelcome piVersion={piVersion} commands={commands} />
+            <PiStartupWelcome piVersion={piVersion} commands={commands} release={piRelease} />
           </div>
         ) : isHistoryLoading ? (
           <div className="transcript-history-placeholder" aria-label="Loading conversation" />
         ) : (
           <div
-            ref={setListElement}
+            ref={listRef}
             className="virtual-transcript-list"
           >
-            {virtualItems.map((virtualItem) => {
+            {renderedTurns.map((virtualItem, visibleIndex) => {
               const turn = turns[virtualItem.index];
               if (!turn) return null;
+              const unsettled = isLiveActivityTurn(turn, activeRunId, isUnsettledWorkTurn(virtualItem.index, liveRunFirstTurnIndex, turns.length - 1, isStreaming));
+              const earlierRunSegment = typeof turn.runId === "string" && lastRunTurnIndices.get(turn.runId) !== virtualItem.index;
               return (
                 <div
-                  key={virtualItem.key}
+                  key={turn.key}
                   data-index={virtualItem.index}
                   data-turn-key={turn.key}
-                  ref={(element) => {
-                    if (!element) return;
-                    virtualizer.measureElement(element);
-                  }}
-                  // Position is written directly by TanStack Virtual in
-                  // directDomUpdatesMode="position". Do not add transform/top
-                  // here: sticky code headers depend on a transform-free chain.
+                  ref={virtualizer.measureElement}
                   className="virtual-transcript-row"
+                  style={{ marginTop: renderAllTurns ? 0 : flowSpacing.before[visibleIndex], paddingTop: transcriptTurnGap(turns, virtualItem.index) }}
                 >
-                  <MemoTranscriptTurn turn={turn} activeSemiCompactGroupKey={turn.key === liveActivity?.turnKey ? liveActivity.groupKey : null} suppressAssistantMetadata={isStreaming && virtualItem.index === turns.length - 1} suppressCompletedWork={isUnsettledWorkTurn(virtualItem.index, liveRunFirstTurnIndex, turns.length - 1, isStreaming)} />
+                  <SearchTargetContext.Provider value={turn.key === searchTurnKey ? searchItemId ?? null : null}>
+                    <ActivityDisplaySettingsContext.Provider value={turn.key === searchTurnKey ? fullSearchSettings : displaySettings}>
+                      <MemoTranscriptTurn turn={turn} activeSemiCompactGroupKey={unsettled && turn.key === liveActivity?.turnKey ? liveActivity.groupKey : null} suppressAssistantMetadata={unsettled} suppressCompletedWork={unsettled || earlierRunSegment} earlierRunSegment={earlierRunSegment} />
+                    </ActivityDisplaySettingsContext.Provider>
+                  </SearchTargetContext.Provider>
                 </div>
               );
             })}
+            {!renderAllTurns && flowSpacing.after > 0 && <div aria-hidden="true" className="virtual-transcript-spacer" style={{ height: flowSpacing.after }} />}
           </div>
         )}
+        {!isStreaming && !historyLoading && !regenerateTargetId && <MessageBranchNavigation />}
         {isStreaming && (
           <div className="generation-status" aria-live="polite">
             <MoltenForgeGenerationSpinner />
-            <span className="generating-gradient-text"><span>{generationStatus ?? "Working"}</span><span className="generation-shimmer-highlight" aria-hidden="true">{generationStatus ?? "Working"}</span></span>
+            <GenerationStatusText status={generationStatus} />
           </div>
         )}
       </div>
     </section>
+    </RegenerateTargetContext.Provider>
+    </>
   );
 });
 

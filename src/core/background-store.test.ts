@@ -8,6 +8,13 @@ describe("stored background image validation", () => {
     expect(isStoredBackgroundImage({ theme: "dark", name: "dark.png", type: "image/png", blob, updatedAt: 2 })).toBe(true);
   });
 
+  it("accepts GIF, MP4 and WebM records without changing the existing database schema", () => {
+    for (const [name, type] of [["loop.gif", "image/gif"], ["loop.mp4", "video/mp4"], ["loop.webm", "video/webm"]]) {
+      expect(isStoredBackgroundImage({ theme: "light", name, type, blob: new Blob(["media"], { type }), updatedAt: 1 })).toBe(true);
+    }
+    expect(isStoredBackgroundImage({ theme: "dark", name: "file.exe", type: "application/octet-stream", blob: new Blob(["bad"]), updatedAt: 1 })).toBe(false);
+  });
+
   it("rejects corrupted IndexedDB values instead of applying them", () => {
     const blob = new Blob(["image"], { type: "image/png" });
     expect(isStoredBackgroundImage(null)).toBe(false);

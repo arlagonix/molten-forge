@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { composerFadeInset, composerOverlayClearance, createPiUserMessageDelivery, normalizePiQueue, sendBehavior, textareaHeightLimit } from "./message-queue";
+import { createPiUserMessageDelivery, normalizePiQueue, sendBehavior, textareaHeightLimit } from "./message-queue";
 
 describe("Pi message queue", () => {
   it("treats each queue_update as a complete snapshot", () => {
@@ -31,16 +31,19 @@ describe("Pi message queue", () => {
     visibility.reset();
     expect(visibility.shouldAppendDeliveredMessage()).toBe(true);
   });
-  it("reserves actual overlap and reflows after window size changes", () => {
-    expect(composerOverlayClearance(800, 500)).toBe(316);
-    expect(composerOverlayClearance(800, 740)).toBe(190);
-    expect(composerOverlayClearance(520, 240)).toBe(296);
+  it("does not consume the first steer when Pi starts the assistant without echoing the initial prompt", () => {
+    const visibility = createPiUserMessageDelivery();
+    visibility.noteLocallyRenderedPrompt();
+    visibility.noteAssistantStarted();
+    expect(visibility.shouldAppendDeliveredMessage()).toBe(true);
+    expect(visibility.shouldAppendDeliveredMessage()).toBe(true);
   });
-  it("positions the fade at the actual composer top even when the clearance minimum dominates", () => {
-    expect(composerFadeInset(800, 680)).toBe(120);
-    expect(composerOverlayClearance(800, 680)).toBe(190); // not the same number
-    expect(composerFadeInset(800, 500)).toBe(300);
-    expect(composerFadeInset(520, 580)).toBe(0);
+  it("still consumes a normal initial echo exactly once before the assistant starts", () => {
+    const visibility = createPiUserMessageDelivery();
+    visibility.noteLocallyRenderedPrompt();
+    expect(visibility.shouldAppendDeliveredMessage()).toBe(false);
+    visibility.noteAssistantStarted();
+    expect(visibility.shouldAppendDeliveredMessage()).toBe(true);
   });
   it("caps input growth in a short chat pane", () => {
     expect(textareaHeightLimit(480, 24, 13, 13)).toBeLessThanOrEqual(168);

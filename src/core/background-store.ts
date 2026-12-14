@@ -1,4 +1,4 @@
-import type { BackgroundTheme } from "./appearance";
+import { isSupportedBackgroundImage, type BackgroundTheme } from "./appearance";
 
 const DB_NAME = "molten-forge-pi-appearance";
 const DB_VERSION = 1;
@@ -20,6 +20,7 @@ export function isStoredBackgroundImage(value: unknown): value is StoredBackgrou
     typeof record.name === "string" &&
     record.name.trim().length > 0 &&
     typeof record.type === "string" &&
+    isSupportedBackgroundImage({ name: record.name, type: record.type }) &&
     typeof Blob !== "undefined" &&
     record.blob instanceof Blob &&
     typeof record.updatedAt === "number" &&

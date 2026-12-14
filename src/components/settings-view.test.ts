@@ -7,12 +7,15 @@ const source = fs.readFileSync(path.resolve("src/components/settings-view.tsx"),
 const css = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
 
 describe("settings workspace", () => {
-  it("has separate General, Skills, Tools and Extensions sections", () => {
+  it("has separate General, Skills, Tools, Extensions, System prompt, Models and Text to speech sections", () => {
     expect(SETTINGS_SECTIONS).toEqual([
       { id: "general", label: "General" },
       { id: "skills", label: "Skills" },
       { id: "tools", label: "Tools" },
       { id: "extensions", label: "Extensions" },
+      { id: "system-prompt", label: "System prompt" },
+      { id: "models", label: "Models & providers" },
+      { id: "tts", label: "Text to speech" },
     ]);
     expect(source).toContain('aria-label="Settings sections"');
     expect(source).toContain("SETTINGS_SECTIONS.map");
@@ -34,10 +37,38 @@ describe("settings workspace", () => {
     expect(source).toContain('{ value: "miracode", label: "Miracode" }');
   });
 
+  it("exposes the selected font's letter spacing with an accessible range control", () => {
+    expect(source).toContain('aria-label="Letter spacing"');
+    expect(source).toContain('min={MIN_LETTER_SPACING} max={MAX_LETTER_SPACING} step={LETTER_SPACING_STEP}');
+    expect(source).toContain('value={letterSpacing}');
+    expect(source).toContain('onLetterSpacingChange(Number(event.target.value))');
+  });
+
+  it("exposes independent chat font size and whole-interface scale controls", () => {
+    expect(source).toContain('aria-label="Font size"');
+    expect(source).toContain('value={fontSize}');
+    expect(source).toContain('onFontSizeChange(Number(event.target.value))');
+    expect(source).toContain('aria-label="UI size"');
+    expect(source).toContain('value={uiScale}');
+    expect(source).toContain('onUiScaleChange(Number(event.target.value))');
+  });
+
+  it("exposes a global surface blur slider independent of background visibility", () => {
+    expect(source).toMatch(/type="range"\s+min=\{0\}\s+max=\{MAX_SURFACE_BLUR\}\s+step=\{1\}/);
+    expect(source).toContain('aria-label="Surface blur"');
+    expect(source).toContain('value={surfaceBlur}');
+    expect(source).toContain('onSurfaceBlurChange(normalizeSurfaceBlur(event.target.value))');
+  });
+
   it("offers opt-in background completion notifications", () => {
     expect(source).toContain("Notify when a response finishes in the background");
     expect(source).toContain("onNotifyWhenBackgroundChange(event.target.checked)");
     expect(source).toContain("checked={notifyWhenBackground}");
+  });
+
+  it("offers an independent background completion sound switch", () => {
+    expect(source).toContain("Play sound when background work finishes");
+    expect(source).toContain("onSoundWhenBackgroundChange(event.target.checked)");
   });
 
   it("uses the app-wide 16px default for primary Settings controls", () => {

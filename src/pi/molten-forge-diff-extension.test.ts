@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import moltenForgeDiffExtension, { buildFileDiff, diffLineOperations } from "./molten-forge-diff-extension";
+import moltenForgeDiffExtension, { ASSISTANT_FORK_COMMAND, TREE_NAVIGATION_COMMAND, navigateSessionTree, buildFileDiff, diffLineOperations, forkAtAssistantEntry } from "./molten-forge-diff-extension";
 
 describe("Molten Forge diff extension", () => {
   it("keeps a tiny change in a huge file to three lines of context", () => {
@@ -197,4 +197,62 @@ describe("Molten Forge diff extension", () => {
     }
   });
 
+});
+
+
+describe("Molten Forge assistant fork bridge", () => {
+  const branch = [
+    { id: "user_1", type: "message", message: { role: "user" } },
+    { id: "assistant_done", type: "message", message: { role: "assistant", stopReason: "stop" } },
+    { id: "assistant_tools", type: "message", message: { role: "assistant", stopReason: "toolUse" } },
+  ];
+
+  it("registers a discoverable Pi extension command", () => {
+    const commands = new Map<string, any>();
+    moltenForgeDiffExtension({ on: () => {}, registerCommand: (name: string, command: any) => commands.set(name, command) });
+    expect(commands.has(ASSISTANT_FORK_COMMAND)).toBe(true);
+    expect(commands.get(ASSISTANT_FORK_COMMAND).handler).toBe(forkAtAssistantEntry);
+  });
+
+  it("forks at a completed assistant entry and preserves the response", async () => {
+    const forks: any[] = [];
+    await forkAtAssistantEntry("assistant_done", {
+      sessionManager: { getBranch: () => branch },
+      ui: { notify: () => { throw new Error("unexpected notify"); } },
+      fork: async (...args: any[]) => { forks.push(args); return { cancelled: false }; },
+    });
+    expect(forks).toEqual([["assistant_done", { position: "at" }]]);
+  });
+
+  it("does not fork from a user entry, missing entry, or incomplete tool-call assistant", async () => {
+    const errors: string[] = [];
+    const forks: any[] = [];
+    const ctx = {
+      sessionManager: { getBranch: () => branch },
+      ui: { notify: (message: string) => errors.push(message) },
+      fork: async (...args: any[]) => forks.push(args),
+    };
+    await forkAtAssistantEntry("user_1", ctx);
+    await forkAtAssistantEntry("missing", ctx);
+    await forkAtAssistantEntry("assistant_tools", ctx);
+    await forkAtAssistantEntry("assistant_done injected", ctx);
+    expect(forks).toHaveLength(0);
+    expect(errors).toHaveLength(4);
+  });
+});
+
+
+describe("native Pi tree navigation", () => {
+  it("registers the tree command and delegates to Pi with no branch summary", async () => {
+    const commands = new Map<string, any>();
+    moltenForgeDiffExtension({on: () => {}, registerCommand: (name: string, command: any) => commands.set(name, command)});
+    expect(commands.get(TREE_NAVIGATION_COMMAND).handler).toBe(navigateSessionTree);
+    const calls: unknown[] = [];
+    await navigateSessionTree("u1", {sessionManager: {getEntries: () => [{id:"u1"}]}, navigateTree: async (...args: unknown[]) => { calls.push(args); return {cancelled:false}; }});
+    expect(calls).toEqual([["u1", {summarize:false}]]);
+  });
+  it("rejects unknown IDs and cancelled tree changes", async () => {
+    await expect(navigateSessionTree("invalid", {sessionManager: {getEntries: () => []}})).rejects.toThrow("Invalid");
+    await expect(navigateSessionTree("u1", {sessionManager: {getEntries: () => [{id:"u1"}]}, navigateTree: async () => ({cancelled:true})})).rejects.toThrow("cancelled");
+  });
 });

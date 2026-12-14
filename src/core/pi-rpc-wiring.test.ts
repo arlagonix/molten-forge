@@ -27,7 +27,7 @@ describe("Pi RPC boundary contracts", () => {
     const ready = syncBlock.indexOf('type: "get_state"');
     const connectBlockEnd = app.indexOf("async function abortDirectBash", connectStart);
     const connectBlock = app.slice(connectStart, connectBlockEnd);
-    const startAndSync = connectBlock.indexOf("await startPiAndSync(workingDirectory, true)");
+    const startAndSync = connectBlock.search(/await startPiAndSync\(workingDirectory,\s*true(?:,\s*[^)]*)?\)/);
     const connected = connectBlock.indexOf("setConnected(true)");
 
     expect(syncStart).toBeGreaterThan(0);
@@ -86,6 +86,12 @@ describe("Pi RPC boundary contracts", () => {
   it("preserves the active session across Pi reload", () => {
     expect(app).toContain("sessionToRestore");
     expect(app).toContain("await switchSessionAndResync(sessionToRestore)");
+    expect(app).toContain('className="sidebar-pi-reload" type="button" disabled={runtimeBusy || connecting || switchingFolder}');
+    expect(app).toContain('title="Reload Pi" aria-label="Reload Pi" onClick={() => void restartPi()');
+    const reload = app.slice(app.indexOf("async function restartPi("), app.indexOf("async function switchToProject("));
+    expect(reload.indexOf("beginInputBlock()")).toBeGreaterThanOrEqual(0);
+    expect(reload.indexOf("beginInputBlock()")).toBeLessThan(reload.indexOf('{ type: "get_state" }'));
+    expect(reload.indexOf("await switchSessionAndResync(sessionToRestore)")).toBeGreaterThan(reload.indexOf("await connect("));
   });
   it("treats extension_ui_response as a one-way sub-protocol reply", () => {
     expect(app).toContain('sendRecord({ type: "extension_ui_response", id: dialog.id');
@@ -96,13 +102,41 @@ describe("Pi RPC boundary contracts", () => {
     expect(app).toContain('className={`extension-notice ${extensionNotice.kind}`}');
     expect(app).not.toContain('title: "Extension", text: record.message');
   });
-  it("clears a timed-out extension dialog when Pi emits ui_prompt_end", () => {
-    expect(app).toMatch(/case "ui_prompt_end":[\s\S]*?setExtensionDialog\(null\)[\s\S]*?setDialogValue\(""\)/);
+  it("reconciles extension prompt lifecycle events without unconditionally clearing newer requests", () => {
+    expect(app).toMatch(/case "ui_prompt_end":\s*extensionPrompts\.current\.end\(record\);\s*syncExtensionPrompt\(\)/);
+    expect(app).toContain("extensionPrompts.current.finishReply(dialog, true)");
+    expect(app).toContain("extensionPrompts.current.expire()");
+  });
+  it("releases extension UI requests before waiting on abort", () => {
+    const stop = app.slice(app.indexOf("const interruptGeneration ="), app.indexOf("interruptInFlightRef.current = operation"));
+    expect(stop.indexOf('replyToExtensionPrompt(id, { cancelled: true })')).toBeGreaterThan(0);
+    expect(stop.indexOf('replyToExtensionPrompt(id, { cancelled: true })')).toBeLessThan(stop.indexOf('{ type: "abort" }'));
+    expect(app).toContain('if (interruptInFlightRef.current) void replyToExtensionPrompt(prompt.id, { cancelled: true })');
+  });
+  it("renders blocking extension requests in the live composer dock rather than a modal", () => {
+    const dock = app.slice(app.indexOf('className="composer-surface-slot"'), app.indexOf('belowEditorWidgets.length'));
+    expect(dock).toContain("<ExtensionPromptPanel");
+    expect(dock).toContain("<Composer");
+    expect(dock).toContain("waitingForExtensionInput={Boolean(extensionDialog)}");
+    expect(dock).toContain("onStop={isStreaming || isBashRunning");
+    expect(app).toContain("hidden={waitingForExtensionInput}");
+    expect(dock).toContain("inputBlocked={inputBlocked || Boolean(browser) || Boolean(extensionDialog)}");
+    expect(app).not.toContain("dialogValue");
   });
   it("renders extension widgets outside transcript messages", () => {
     expect(app).toContain("normalizeExtensionWidget(record)");
     expect(app).toContain('className="extension-widget"');
     expect(app).not.toContain('title: record.widgetKey ?? "Extension widget"');
+  });
+  it("uses the same custom-message visibility contract for live events and restored history", () => {
+    const start = app.slice(app.indexOf('case "message_start"'), app.indexOf('case "message_update"'));
+    const end = app.slice(app.indexOf('case "message_end"'), app.indexOf('case "tool_execution_start"'));
+    expect(start).not.toContain('visibleExtensionMessage(');
+    expect(end).toMatch(/visibleExtensionMessage\(record\.message\)[\s\S]*?append\(customMessage\)/);
+    expect(app).toContain('visibleExtensionMessage(message)');
+    expect(app).toContain('applyExtensionStatus(current, record)');
+    expect(app).toContain('applyExtensionWidget(current, update)');
+    expect(app.indexOf('systemPromptRequests.current.capture(record)')).toBeLessThan(app.indexOf('applyExtensionStatus(current, record)'));
   });
   it("treats provider finish_reason abort as terminal runtime interruption and resynchronizes before idle", () => {
     expect(app).toContain("isProviderAbortMessage(record.message)");
@@ -167,8 +201,8 @@ describe("Pi RPC boundary contracts", () => {
     expect(rust).not.toContain('command_line.push_str(&format!(r#" -e');
   });
   it("retries Pi startup without the optional diff extension after an early extension failure", () => {
-    expect(app).toContain("await startPiAndSync(workingDirectory, true)");
-    expect(app).toContain("await startPiAndSync(workingDirectory, false)");
+    expect(app).toMatch(/await startPiAndSync\(workingDirectory,\s*true,\s*privateMode(?:,\s*toolDescriptions)?\)/);
+    expect(app).toMatch(/await startPiAndSync\(workingDirectory,\s*false,\s*privateMode(?:,\s*toolDescriptions)?\)/);
     expect(app).toContain("Retrying Pi without the optional diff extension.");
     expect(app).toContain("File diff preview disabled");
   });
@@ -233,11 +267,15 @@ describe("Pi RPC boundary contracts", () => {
   });
   it("re-arms forced bottom follow for slash commands and direct bash", () => {
     const slashStart = app.indexOf("async function runSlashCommand");
-    const slashBody = app.slice(slashStart, app.indexOf("async function answerExtensionDialog", slashStart));
+    const slashBody = app.slice(slashStart, app.indexOf("const allCommands", slashStart));
     expect(slashBody).toContain("armExplicitBottomFollow()");
     const bashStart = app.indexOf("async function runDirectBash");
     const bashBody = app.slice(bashStart, app.indexOf("async function submitPrompt", bashStart));
     expect(bashBody).toContain("armExplicitBottomFollow()");
+    expect(bashBody.indexOf('runtimeRole: "user-shell"')).toBeGreaterThan(0);
+    expect(bashBody.indexOf('runtimeRole: "user-shell"')).toBeLessThan(bashBody.indexOf('type: "bash"'));
+    expect(app).toContain("directShellRequestId(record.id, directBashCommands.current)");
+    expect(app).toMatch(/if \(message.role === "bashExecution"\) \{[\s\S]*?runtimeRole: "user-shell"/);
   });
 });
 

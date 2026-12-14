@@ -82,11 +82,26 @@ with sync_playwright() as playwright:
             assert metrics['pane']['right'] == 1194
             assert metrics['pane']['bottom'] == 774
             assert metrics['pane']['left'] == (6 if collapsed else 232)
-            assert metrics['radius'] == '10px'
+            assert metrics['radius'] == '0px'
+            typography = page.evaluate('''() => {
+              const computed = (selector) => getComputedStyle(document.querySelector(selector));
+              return {
+                projectsWeight: computed('.sidebar-section-heading').fontWeight,
+                projectNameWeight: computed('.project-session-name').fontWeight,
+                chatHeadingWeight: computed('.chat-heading strong').fontWeight,
+                transcriptLeading: computed('.transcript').lineHeight,
+                projectLeading: computed('.project-session-name').lineHeight,
+                composerRadius: computed('.composer').borderTopLeftRadius,
+              };
+            }''')
+            assert typography['projectsWeight'] == typography['projectNameWeight'] == typography['chatHeadingWeight'] == '400', typography
+            assert typography['composerRadius'] == '0px', typography
+            assert float(typography['projectLeading'].removesuffix('px')) > 24, typography
             assert metrics['border'] == '1px'
             assert metrics['overflow'] == 'visible'  # no new sticky ancestor
             assert metrics['sideBorder'] == metrics['footerBorder'] == '0px'
-            assert metrics['headerRect'] == {'top': 0, 'bottom': 40, 'left': (6 if collapsed else 232), 'right':1194}, metrics
+            # The final 104px is reserved outside the draggable header for window controls.
+            assert metrics['headerRect'] == {'top': 0, 'bottom': 40, 'left': (6 if collapsed else 232), 'right':1090}, metrics
             assert metrics['headerBorder'] == '0px', metrics
             assert metrics['transcriptTop'] == 41, metrics
             assert metrics['transcriptScrollable'] == 'auto'
@@ -139,7 +154,7 @@ with sync_playwright() as playwright:
             titlebarBorder:getComputedStyle(document.querySelector('.settings-main-titlebar')).borderBottomWidth};
         }''')
         assert (m['top'],m['left'],m['right'],m['bottom']) == (40,232,1194,774), m
-        assert m['radius'] == '10px' and m['titlebarBorder'] == m['sidebarBorder'] == '0px', m
+        assert m['radius'] == '0px' and m['titlebarBorder'] == m['sidebarBorder'] == '0px', m
         assert m['header'] == m['sidebarBg'], m
         if theme == 'dark':
             assert m['bg'] == 'rgb(29, 30, 25)' and m['sidebarBg'] == 'rgb(25, 26, 21)', m

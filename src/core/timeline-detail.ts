@@ -1,4 +1,4 @@
-import { groupTranscriptItems, segmentRuntimeGroupItems, type TranscriptGroup, type TranscriptItem, type TranscriptTurn } from "./chat-logic";
+import { turnResponseDurationMs, groupTranscriptItems, segmentRuntimeGroupItems, isRuntimeTranscriptItem, type TranscriptGroup, type TranscriptItem, type TranscriptTurn } from "./chat-logic";
 
 export type TimelineMode = "compact" | "semi-compact" | "full";
 
@@ -27,7 +27,13 @@ export function groupCompactActivityGroups(groups: readonly TranscriptGroup[]): 
   const flush = () => {
     if (!blocks.length) return;
     const items = blocks.flat();
-    result.push({ kind: "activity", key: `compact-${items[0].id}`, items, blocks });
+    // An extension-only episode needs no second disclosure around its already
+    // expandable rows. Mixed model activity still uses the normal Used group.
+    if (items.every(item => item.extensionMessage === true)) {
+      for (const item of items) result.push({ kind: "single", item });
+    } else {
+      result.push({ kind: "activity", key: `compact-${items[0].id}`, items, blocks });
+    }
     blocks = [];
   };
 
@@ -48,7 +54,7 @@ export function groupCompactActivityGroups(groups: readonly TranscriptGroup[]): 
         flushBlock();
       } else {
         current.push(segment.item);
-        if (segment.item.kind === "tool") hasTools = true;
+        if (segment.item.kind === "tool" || segment.item.extensionMessage === true) hasTools = true;
       }
     }
     flushBlock();
@@ -57,8 +63,7 @@ export function groupCompactActivityGroups(groups: readonly TranscriptGroup[]): 
   for (const group of groups) {
     if (group.kind === "runtime") {
       addRuntimeBlocks(group.items);
-    } else if (group.item.kind === "thinking" ||
-      (group.item.kind === "tool" && group.item.runtimeRole !== "session-maintenance")) {
+    } else if (isRuntimeTranscriptItem(group.item)) {
       blocks.push([group.item]);
     } else {
       flush();
@@ -72,16 +77,24 @@ export function groupCompactActivityGroups(groups: readonly TranscriptGroup[]): 
 
 /** The live activity at the frontier of Pi's current run. Completed tools
  * remain visible between calls; only prose/maintenance/retry/user boundaries
- * or agent settlement collapse the episode. Never reopen historical turns. */
+ * or agent settlement collapse the episode, except a retry within the same run. Never reopen historical turns. */
 export function activeSemiCompactActivity(
   turns: readonly TranscriptTurn[], isStreaming: boolean,
 ): { turnKey: string; groupKey: string } | null {
   if (!isStreaming || !turns.length) return null;
   const turn = turns[turns.length - 1];
-  if (!turn.agentItems.length) return null;
+  if (turn.independentEvent || !turn.agentItems.length) return null;
   const groups = groupCompactActivityGroups(groupTranscriptItems(turn.agentItems));
-  const last = groups[groups.length - 1];
-  return last?.kind === "activity" ? { turnKey: turn.key, groupKey: last.key } : null;
+  // Retry notices are separate rows, but a retry is not a completed phase.
+  // Preserve the immediately preceding live episode until Pi resumes or settles.
+  let index = groups.length - 1;
+  while (index >= 0) {
+    const group = groups[index];
+    if (group.kind === "activity") return { turnKey: turn.key, groupKey: group.key };
+    if (group.item.kind !== "retry") break;
+    index--;
+  }
+  return null;
 }
 
 /** Fold completed Thinking/tool activity and intermediate prose, even when
@@ -92,19 +105,23 @@ export function splitCompletedWork(items: readonly TranscriptItem[]): {
   earlier: TranscriptItem[];
   visible: TranscriptItem[];
 } | null {
+  // An extension-only turn is a notification, not a completed model run.
+  let lastModelActivity = -1;
   let lastActivity = -1;
   for (let index = 0; index < items.length; index++) {
     const item = items[index];
-    if (item.kind === "thinking" || (item.kind === "tool" && item.runtimeRole !== "session-maintenance")) {
+    if (isRuntimeTranscriptItem(item)) {
       lastActivity = index;
+      if (item.extensionMessage !== true) lastModelActivity = index;
     }
   }
-  if (lastActivity < 0) return null;
+  if (lastModelActivity < 0) return null;
 
   // A final answer must follow the last runtime activity, otherwise it is
   // intermediate prose that belongs in the collapsed details.
   let visibleFrom = lastActivity + 1;
-  for (let index = items.length - 1; index > lastActivity; index--) {
+  for (let index = items.length - 1; index > lastModelActivity; index--) {
+    // A trailing extension notification must never hide the final answer.
     if (items[index].kind === "assistant") {
       visibleFrom = index;
       break;
@@ -113,12 +130,38 @@ export function splitCompletedWork(items: readonly TranscriptItem[]): {
   return { earlier: items.slice(0, visibleFrom), visible: items.slice(visibleFrom) };
 }
 
+/** Do not automatically hide already-delivered prose on a stopped turn.
+ * Keep chronological activity and allow an explicit manual fold instead. */
+export function keepInterruptedWorkOpen(earlier: readonly TranscriptItem[], items: readonly TranscriptItem[]): boolean {
+  return earlier.some(item => item.kind === "assistant" && item.text.trim().length > 0)
+    && items.some(item => item.state === "interrupted" || item.modelStopReason === "aborted");
+}
+
+/** Animate only the automatic live-to-settled work fold. Historical
+ * disclosures, mode switches and manual expansion must never animate. */
+export function shouldAnimateCompletedWork(wasUnsettled: boolean, isUnsettled: boolean, hasWork: boolean): boolean {
+  return wasUnsettled && !isUnsettled && hasWork;
+}
+
 /** Never surface "Worked for" for an unsettled Pi run (including turns
  * produced by Steer while the same run is still in progress). */
 export function completedWorkDisclosure(
   items: readonly TranscriptItem[], mode: TimelineMode, isUnsettledRunTurn: boolean,
 ): ReturnType<typeof splitCompletedWork> {
   return mode === "full" || isUnsettledRunTurn ? null : splitCompletedWork(items);
+}
+
+/** A folded prefix has no visible assistant message to own its footer. Keep
+ * its real request metadata beside the disclosure. Never manufacture model
+ * metadata for an extension event. */
+export function completedWorkFooter(
+  turn: TranscriptTurn, work: ReturnType<typeof splitCompletedWork>, request: TranscriptItem | undefined,
+): { item: TranscriptItem; durationMs?: number } | undefined {
+  if (!work || !request) return undefined;
+  if (work.earlier.some(item => item.id === request.id)) {
+    return { item: request, durationMs: turnResponseDurationMs(turn) };
+  }
+  return undefined;
 }
 
 /** Pi Steer can create multiple user turns without completing the active run.
@@ -133,6 +176,22 @@ export function isUnsettledWorkTurn(
   return isStreaming && (firstRunIndex >= 0 ? index >= firstRunIndex : index === lastIndex);
 }
 
+/** Explicit run identity wins over the old newest-user heuristic. A run can
+ * begin without any new user message. Idle notices never become live work. */
+export function isLiveActivityTurn(turn: TranscriptTurn, activeRunId: string | null, legacyUnsettled: boolean): boolean {
+  if (turn.independentEvent) return false;
+  if (typeof turn.runId === "string") return turn.runId === activeRunId;
+  return activeRunId === null && legacyUnsettled;
+}
+
+/** Earlier Steer segments stay chronological and unfolded. Only the final
+ * segment owns the whole-run disclosure/duration. */
+export function lastTurnIndexByRun(turns: readonly TranscriptTurn[]): Map<string, number> {
+  const last = new Map<string, number>();
+  turns.forEach((turn, index) => { if (typeof turn.runId === "string") last.set(turn.runId, index); });
+  return last;
+}
+
 export type CompactActivitySummary = {
   label: string;
   running: boolean;
@@ -141,9 +200,9 @@ export type CompactActivitySummary = {
 };
 
 /**
- * Explicit per-tool counts instead of an ambiguous total followed by tool types.
- * Thought is only listed if a group contains no tools; it stays accessible inside
- * mixed groups. Preserve first-use order and report failures even when collapsed.
+ * Count each tool in first-use order, followed by the number of Thinking blocks.
+ * Failure counts remain in the model for individual tool detail/status handling;
+ * collapsed disclosures intentionally do not display a separate "N failed" badge.
  */
 export function summarizeCompactActivity(items: readonly TranscriptItem[]): CompactActivitySummary {
   const counts = new Map<string, number>();
@@ -153,10 +212,10 @@ export function summarizeCompactActivity(items: readonly TranscriptItem[]): Comp
   let interrupted = 0;
   for (const item of items) {
     if (item.kind === "tool" && item.runtimeRole === "session-maintenance") continue;
-    if (item.kind !== "tool" && item.kind !== "thinking") continue;
+    if (!isRuntimeTranscriptItem(item)) continue;
     if (item.kind === "thinking") thoughts++;
     else {
-      const name = (item.title || "Tool").trim() || "Tool";
+      const name = item.extensionMessage === true ? "Extension" : (item.title || "Tool").trim() || "Tool";
       const label = name.toLowerCase() === "bash" ? "Bash" : name[0].toUpperCase() + name.slice(1);
       counts.set(label, (counts.get(label) || 0) + 1);
     }
@@ -164,8 +223,8 @@ export function summarizeCompactActivity(items: readonly TranscriptItem[]): Comp
     if (item.state === "error") errors++;
     if (item.state === "interrupted") interrupted++;
   }
-  const label = counts.size
-    ? `${running ? "Using" : "Used"} ${[...counts].map(([name, count]) => `${count} ${name}`).join(", ")}`
-    : running ? "Thinking" : `Used ${thoughts} ${thoughts === 1 ? "Thought" : "Thoughts"}`;
+  const parts = [...counts].map(([name, count]) => `${count} ${name}`);
+  if (thoughts) parts.push(`${thoughts} Thinking`);
+  const label = `${running ? "Using" : "Used"} ${parts.join(", ") || "0 Thinking"}`;
   return { label, running, errors, interrupted };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hoverMarqueeMetrics } from "./hover-marquee";
+import { hoverMarqueeMetrics, revealMarqueeDuration } from "./hover-marquee";
 
 describe("hoverMarqueeMetrics", () => {
   it("keeps fitting labels stationary", () => {
@@ -15,6 +15,14 @@ describe("hoverMarqueeMetrics", () => {
     expect(hoverMarqueeMetrics(252, 220).durationSeconds).toBe(7);
     expect(hoverMarqueeMetrics(540, 220).durationSeconds).toBe(14);
     expect(hoverMarqueeMetrics(2000, 220).durationSeconds).toBe(14);
+  });
+
+  it("slows long project-title reveal based on travel distance", () => {
+    expect(revealMarqueeDuration(0)).toBe(0);
+    expect(revealMarqueeDuration(30)).toBe(1.8);
+    expect(revealMarqueeDuration(220)).toBeCloseTo(4.6);
+    expect(revealMarqueeDuration(660)).toBeCloseTo(12.6);
+    expect(revealMarqueeDuration(Number.NaN)).toBe(0);
   });
 
   it("normalizes invalid dimensions safely", () => {

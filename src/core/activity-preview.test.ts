@@ -3,6 +3,7 @@ import {
   ACTIVITY_PREVIEW_MAX_CHARS,
   cleanActivityPreviewLine,
   firstActivityPreviewLine,
+  leadingActivityPreview,
   lastActivityPreviewLine,
   rollingActivityPreview,
   tailActivityPreview,
@@ -35,4 +36,12 @@ describe("live activity previews", () => {
   it("removes the shell prompt marker from bash previews", () => {
     expect(cleanActivityPreviewLine("$ npm run test", { stripShellPrompt: true })).toBe("npm run test");
   });
+});
+
+it("flattens completed multiline arguments from the beginning with a bounded preview", () => {
+  const input = '{\n  "ids": [\r\n    "bt-123",\n    "bt-456"\n  ],\n  "timeout": 5\n}';
+  expect(leadingActivityPreview(input, { skipStructuralOnly: true })).toBe('{ "ids": [ "bt-123", "bt-456" ], "timeout": 5 }');
+  expect(leadingActivityPreview("first\r\nsecond\nthird", {}, 12)).toBe("first secon…");
+  expect(leadingActivityPreview(" \n{}", { skipStructuralOnly: true })).toBe("");
+  expect(leadingActivityPreview("abcdef", {}, 0)).toBe("");
 });

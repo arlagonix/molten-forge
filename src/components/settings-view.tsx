@@ -1,7 +1,11 @@
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { FolderIcon } from "./folder-icon";
+import { SpeechSettingsPanel } from "../modules/tts/ui";
 import {
   ArrowLeft,
   Bell,
+  Volume2,
   Brain,
   Image as ImageIcon,
   Moon,
@@ -11,20 +15,25 @@ import {
   Sun,
   Type as TypeIcon,
   Wrench,
+  ListTree,
+  FileText,
+  Layers,
 } from "lucide-react";
-import type { BackgroundTheme, ThemePreference } from "../core/appearance";
-import type { AppFontFamily } from "../core/ui-preferences";
+import { MAX_SURFACE_BLUR, normalizeSurfaceBlur, normalizeBackgroundHorizontalAlignment, normalizeBackgroundVerticalAlignment, type BackgroundHorizontalAlignment, type BackgroundVerticalAlignment, normalizeBackgroundFit, normalizeBackgroundVolume, normalizeBackgroundPlaybackSpeed, type BackgroundFit, type BackgroundPlaybackSpeed, type BackgroundTheme, type ThemePreference } from "../core/appearance";
+import { MIN_LETTER_SPACING, MAX_LETTER_SPACING, LETTER_SPACING_STEP, MIN_FONT_SIZE, MAX_FONT_SIZE, MIN_UI_SCALE, MAX_UI_SCALE, UI_SCALE_STEP, type AppFontFamily } from "../core/ui-preferences";
 import type { CommandInfo, TranscriptItem } from "../core/chat-logic";
 import { PiResourcesSettings } from "./pi-resources-settings";
 import type { TimelineMode } from "../core/timeline-detail";
 import { PiSkillsSettings } from "./pi-skills-settings";
 import { PiToolsSettings } from "./pi-tools-settings";
+import { PiModelsSettings, PiSystemPromptSettings } from "./pi-runtime-settings";
+import type { ModelOption } from "../core/model-switcher";
 import { SettingsInlineSelect } from "./settings-inline-select";
 
 type BackgroundView = { name: string; url: string };
 type BackgroundViews = Partial<Record<BackgroundTheme, BackgroundView>>;
 
-export type SettingsSection = "general" | "skills" | "tools" | "extensions";
+export type SettingsSection = "general" | "skills" | "tools" | "extensions" | "system-prompt" | "models" | "tts";
 
 export const SETTINGS_SECTIONS: ReadonlyArray<{
   id: SettingsSection;
@@ -34,10 +43,19 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: "skills", label: "Skills" },
   { id: "tools", label: "Tools" },
   { id: "extensions", label: "Extensions" },
+  { id: "system-prompt", label: "System prompt" },
+  { id: "models", label: "Models & providers" },
+  { id: "tts", label: "Text to speech" },
 ];
 
 type SettingsViewProps = {
   activeSection: SettingsSection;
+  runtimeKey: string;
+  loadSystemPrompt: () => Promise<string>;
+  loadModels: () => Promise<ModelOption[]>;
+  promptUnavailable: string | null;
+  modelsUnavailable: string | null;
+  currentModel: ModelOption | null;
   cwd: string;
   commands: readonly CommandInfo[];
   transcriptItems: readonly TranscriptItem[];
@@ -48,15 +66,44 @@ type SettingsViewProps = {
   resolvedTheme: BackgroundTheme;
   themePreference: ThemePreference;
   appFontFamily: AppFontFamily;
+  fontSize: number;
+  onFontSizeChange: (value: number) => void;
+  uiScale: number;
+  uiScaleError: string | null;
+  onUiScaleChange: (value: number) => void;
+  letterSpacing: number;
+  onLetterSpacingChange: (value: number) => void;
   autoExpandThinking: boolean;
   timelineMode: TimelineMode;
+  sessionView?: "threaded" | "flat";
+  onSessionViewChange?: (value: "threaded" | "flat") => void;
   autoExpandTools: boolean;
+  preferToolDescriptions: boolean;
+  toolDescriptionsReloadDisabled: boolean;
+  onPreferToolDescriptionsChange: (value: boolean) => void;
   notifyWhenBackground: boolean;
+  soundWhenBackground: boolean;
   notificationError: string | null;
   backgroundImagesEnabled: boolean;
   /* MF appearance settings: phase 2 */
+  surfaceBlur: number;
+  onSurfaceBlurChange: (value: number) => void;
   wallpaperOverlayPercent: number;
   onWallpaperOverlayPercentChange: (value: number) => void;
+  backgroundPlaybackSpeed: BackgroundPlaybackSpeed;
+  onBackgroundPlaybackSpeedChange: (value: BackgroundPlaybackSpeed) => void;
+  backgroundFit: BackgroundFit;
+  onBackgroundFitChange: (value: BackgroundFit) => void;
+  backgroundHorizontalAlignment: BackgroundHorizontalAlignment;
+  onBackgroundHorizontalAlignmentChange: (value: BackgroundHorizontalAlignment) => void;
+  backgroundVerticalAlignment: BackgroundVerticalAlignment;
+  onBackgroundVerticalAlignmentChange: (value: BackgroundVerticalAlignment) => void;
+  backgroundAudioEnabled: boolean;
+  onBackgroundAudioEnabledChange: (value: boolean) => void;
+  backgroundVolume: number;
+  onBackgroundVolumeChange: (value: number) => void;
+  backgroundPauseInactive: boolean;
+  onBackgroundPauseInactiveChange: (value: boolean) => void;
   customBackgrounds: BackgroundViews;
   backgroundPickerTheme: BackgroundTheme | null;
   backgroundError: string | null;
@@ -68,23 +115,69 @@ type SettingsViewProps = {
   onTimelineModeChange: (value: TimelineMode) => void;
   onAutoExpandToolsChange: (value: boolean) => void;
   onNotifyWhenBackgroundChange: (value: boolean) => void;
+  onSoundWhenBackgroundChange: (value: boolean) => void;
   onBackgroundImagesEnabledChange: (value: boolean) => void;
   onChooseBackgroundImage: (theme: BackgroundTheme) => void;
   onClearBackgroundImage: (theme: BackgroundTheme) => void;
 };
 
+function GeneralSettingsHeading() {
+  const [error, setError] = useState<string | null>(null);
+  const open = async () => {
+    setError(null);
+    try { await invoke("open_pi_folder"); }
+    catch (reason) { setError(String(reason)); }
+  };
+  return <>
+    <div className="settings-section-heading">
+      <h2>General</h2>
+      <button type="button" className="icon-button tiny" title="Open Pi folder" aria-label="Open Pi folder" onClick={() => void open()}><FolderIcon size={15} /></button>
+    </div>
+    {error && <p className="settings-inline-error" role="alert">{error}</p>}
+  </>;
+}
+
 function GeneralSettings({
   resolvedTheme,
   themePreference,
   appFontFamily,
+  fontSize,
+  onFontSizeChange,
+  uiScale,
+  uiScaleError,
+  onUiScaleChange,
+  letterSpacing,
+  onLetterSpacingChange,
   autoExpandThinking,
   timelineMode,
+  sessionView = "threaded",
+  onSessionViewChange,
   autoExpandTools,
+  preferToolDescriptions,
+  toolDescriptionsReloadDisabled,
+  onPreferToolDescriptionsChange,
   notifyWhenBackground,
+  soundWhenBackground,
   notificationError,
   backgroundImagesEnabled,
+  surfaceBlur,
+  onSurfaceBlurChange,
   wallpaperOverlayPercent,
   onWallpaperOverlayPercentChange,
+  backgroundPlaybackSpeed,
+  onBackgroundPlaybackSpeedChange,
+  backgroundFit,
+  onBackgroundFitChange,
+  backgroundHorizontalAlignment,
+  onBackgroundHorizontalAlignmentChange,
+  backgroundVerticalAlignment,
+  onBackgroundVerticalAlignmentChange,
+  backgroundAudioEnabled,
+  onBackgroundAudioEnabledChange,
+  backgroundVolume,
+  onBackgroundVolumeChange,
+  backgroundPauseInactive,
+  onBackgroundPauseInactiveChange,
   customBackgrounds,
   backgroundPickerTheme,
   backgroundError,
@@ -94,18 +187,19 @@ function GeneralSettings({
   onTimelineModeChange,
   onAutoExpandToolsChange,
   onNotifyWhenBackgroundChange,
+  onSoundWhenBackgroundChange,
   onBackgroundImagesEnabledChange,
   onChooseBackgroundImage,
   onClearBackgroundImage,
 }: Omit<
   SettingsViewProps,
-  "activeSection" | "cwd" | "commands" | "transcriptItems" | "onReloadSkills" | "reloadDisabled" | "sidebarWidth" | "contentWidth" | "onSectionChange" | "onBackToChat"
+  "runtimeKey" | "loadSystemPrompt" | "loadModels" | "promptUnavailable" | "modelsUnavailable" | "currentModel" | "activeSection" | "cwd" | "commands" | "transcriptItems" | "onReloadSkills" | "reloadDisabled" | "sidebarWidth" | "contentWidth" | "onSectionChange" | "onBackToChat"
 >) {
   return (
     <div className="settings-page-scroll">
       <div className="settings-page-content">
         <section className="settings-section">
-          <h2>General</h2>
+          <GeneralSettingsHeading />
           <div className="settings-panel">
             <div className="settings-control-row">
               <span className="settings-row-icon">
@@ -122,9 +216,55 @@ function GeneralSettings({
               <span className="settings-row-icon"><TypeIcon size={16} /></span>
               <span className="settings-row-copy">
                 <strong>Font</strong>
-                <small>Choose Sans, Mono, or Miracode for the application.</small>
+                <small>Choose IBM Plex Sans, JetBrains Mono, or Miracode.</small>
               </span>
               <SettingsInlineSelect label="Font" value={appFontFamily} options={[{ value: "sans", label: "Sans" }, { value: "mono", label: "Mono" }, { value: "miracode", label: "Miracode" }]} onChange={(value) => onAppFontFamilyChange(value as AppFontFamily)} />
+            </div>
+
+            <div className="settings-control-row settings-wallpaper-overlay-row settings-letter-spacing-row">
+              <span className="settings-row-icon"><TypeIcon size={16} /></span>
+              <span className="settings-row-copy">
+                <strong>Font size</strong>
+                <small>Chat text and composer size. Each font remembers its own value.</small>
+              </span>
+              <input className="settings-wallpaper-overlay-slider" type="range"
+                min={MIN_FONT_SIZE} max={MAX_FONT_SIZE} step={1}
+                value={fontSize} onChange={(event) => onFontSizeChange(Number(event.target.value))}
+                aria-label="Font size" aria-valuetext={`${fontSize} px`} />
+              <output className="settings-wallpaper-overlay-value">{fontSize} px</output>
+            </div>
+
+            <div className="settings-control-row settings-wallpaper-overlay-row settings-letter-spacing-row">
+              <span className="settings-row-icon"><TypeIcon size={16} /></span>
+              <span className="settings-row-copy">
+                <strong>Letter spacing</strong>
+                <small>Adjust character spacing for the selected font. Each font remembers its own value.</small>
+              </span>
+              <input className="settings-wallpaper-overlay-slider" type="range"
+                min={MIN_LETTER_SPACING} max={MAX_LETTER_SPACING} step={LETTER_SPACING_STEP}
+                value={letterSpacing} onChange={(event) => onLetterSpacingChange(Number(event.target.value))}
+                aria-label="Letter spacing" aria-valuetext={`${letterSpacing.toFixed(1)} px`} />
+              <output className="settings-wallpaper-overlay-value">{letterSpacing.toFixed(1)} px</output>
+            </div>
+
+            <div className="settings-control-row settings-wallpaper-overlay-row settings-letter-spacing-row">
+              <span className="settings-row-icon"><Settings2 size={16} /></span>
+              <span className="settings-row-copy">
+                <strong>UI size</strong>
+                <small>Scale the entire interface, including icons, controls and chat.</small>
+                {uiScaleError && <small role="status">{uiScaleError}</small>}
+              </span>
+              <input className="settings-wallpaper-overlay-slider" type="range"
+                min={MIN_UI_SCALE} max={MAX_UI_SCALE} step={UI_SCALE_STEP}
+                value={uiScale} onChange={(event) => onUiScaleChange(Number(event.target.value))}
+                aria-label="UI size" aria-valuetext={`${uiScale}%`} />
+              <output className="settings-wallpaper-overlay-value">{uiScale}%</output>
+            </div>
+
+            <div className="settings-control-row">
+              <span className="settings-row-icon"><ListTree size={16} /></span>
+              <span className="settings-row-copy"><strong>Conversation view</strong><small>Threaded groups forks beneath their parent; Flat sorts conversations by recent activity.</small></span>
+              <SettingsInlineSelect label="Conversation view" value={sessionView} options={[{ value: "threaded", label: "Threaded" }, { value: "flat", label: "Flat" }]} onChange={value => onSessionViewChange?.(value === "flat" ? "flat" : "threaded")} />
             </div>
 
             <div className="settings-control-row">
@@ -165,6 +305,30 @@ function GeneralSettings({
             </label>
 
             <label className="settings-switch-row">
+              <span className="settings-row-icon"><Wrench size={16} /></span>
+              <span className="settings-row-copy">
+                <strong>Human-readable tool descriptions</strong>
+                <small>Require descriptions for native Read, Write, Bash and Edit tools. Prefer available descriptions over raw arguments. Changing this setting reloads Pi automatically when idle.</small>
+              </span>
+              <input type="checkbox" checked={preferToolDescriptions} disabled={toolDescriptionsReloadDisabled} onChange={(event) => onPreferToolDescriptionsChange(event.target.checked)} />
+              <span className="settings-switch" aria-hidden="true" />
+            </label>
+
+            <label className="settings-switch-row">
+              <span className="settings-row-icon"><Volume2 size={16} /></span>
+              <span className="settings-row-copy">
+                <strong>Play sound when background work finishes</strong>
+                <small>Play a short system sound when Pi finishes in the background. Turn this off to silence completion sounds without disabling system notifications.</small>
+              </span>
+              <input
+                type="checkbox"
+                checked={soundWhenBackground}
+                onChange={(event) => onSoundWhenBackgroundChange(event.target.checked)}
+              />
+              <span className="settings-switch" aria-hidden="true" />
+            </label>
+
+            <label className="settings-switch-row">
               <span className="settings-row-icon"><Bell size={16} /></span>
               <span className="settings-row-copy">
                 <strong>Notify when a response finishes in the background</strong>
@@ -187,8 +351,8 @@ function GeneralSettings({
             <label className="settings-switch-row">
               <span className="settings-row-icon"><ImageIcon size={16} /></span>
               <span className="settings-row-copy">
-                <strong>Show background image</strong>
-                <small>Display the selected background image throughout the app.</small>
+                <strong>Show background</strong>
+                <small>Display a static image, GIF or video throughout the app.</small>
               </span>
               <input
                 type="checkbox"
@@ -202,7 +366,7 @@ function GeneralSettings({
               <span className="settings-row-icon"><ImageIcon size={16} /></span>
               <span className="settings-row-copy">
                 <strong>Wallpaper overlay</strong>
-                <small>Repeat the wallpaper above panels, as in OpenCode. 0% disables the effect.</small>
+                <small>Adjust wallpaper visibility throughout the app. 0% hides it.</small>
               </span>
               <input
                 className="settings-wallpaper-overlay-slider"
@@ -214,6 +378,78 @@ function GeneralSettings({
               />
               <output className="settings-wallpaper-overlay-value">{wallpaperOverlayPercent}%</output>
             </div>
+            <div className="settings-control-row settings-wallpaper-overlay-row">
+              <span className="settings-row-icon"><Layers size={16} /></span>
+              <span className="settings-row-copy">
+                <strong>Surface blur</strong>
+                <small>Blur the backdrop of interface surfaces. 0 px turns it off.</small>
+              </span>
+              <input className="settings-wallpaper-overlay-slider" type="range" min={0} max={MAX_SURFACE_BLUR} step={1}
+                value={surfaceBlur} onChange={(event) => onSurfaceBlurChange(normalizeSurfaceBlur(event.target.value))}
+                aria-label="Surface blur" aria-valuetext={`${surfaceBlur} px`} />
+              <output className="settings-wallpaper-overlay-value">{surfaceBlur} px</output>
+            </div>
+            <div className="settings-control-row">
+              <span className="settings-row-icon"><ImageIcon size={16} /></span>
+              <span className="settings-row-copy">
+                <strong>Background sizing</strong>
+                <small>Fit shows the entire media; Cover crops; Stretch fills without preserving proportions.</small>
+              </span>
+              <SettingsInlineSelect label="Background sizing" value={backgroundFit} options={[{ value: "contain", label: "Fit" }, { value: "cover", label: "Cover" }, { value: "fill", label: "Stretch" }]} onChange={(value) => onBackgroundFitChange(normalizeBackgroundFit(value))} />
+            </div>
+            <div className="settings-control-row">
+              <span className="settings-row-icon"><ImageIcon size={16} /></span>
+              <span className="settings-row-copy">
+                <strong>Horizontal alignment</strong>
+                <small>Position the background horizontally in Fit or Cover mode.</small>
+              </span>
+              <SettingsInlineSelect label="Horizontal alignment" value={backgroundHorizontalAlignment} options={[{ value: "left", label: "Left" }, { value: "center", label: "Center" }, { value: "right", label: "Right" }]} onChange={(value) => onBackgroundHorizontalAlignmentChange(normalizeBackgroundHorizontalAlignment(value))} />
+            </div>
+            <div className="settings-control-row">
+              <span className="settings-row-icon"><ImageIcon size={16} /></span>
+              <span className="settings-row-copy">
+                <strong>Vertical alignment</strong>
+                <small>Position the background vertically in Fit or Cover mode.</small>
+              </span>
+              <SettingsInlineSelect label="Vertical alignment" value={backgroundVerticalAlignment} options={[{ value: "top", label: "Top" }, { value: "center", label: "Center" }, { value: "bottom", label: "Bottom" }]} onChange={(value) => onBackgroundVerticalAlignmentChange(normalizeBackgroundVerticalAlignment(value))} />
+            </div>
+            <div className="settings-control-row">
+              <span className="settings-row-icon"><ImageIcon size={16} /></span>
+              <span className="settings-row-copy">
+                <strong>Video playback speed</strong>
+                <small>Adjust the speed of looping MP4 and WebM backgrounds.</small>
+              </span>
+              <SettingsInlineSelect label="Video playback speed" value={String(backgroundPlaybackSpeed)} options={[{ value: "0.5", label: "0.5×" }, { value: "1", label: "1×" }, { value: "2", label: "2×" }]} onChange={(value) => onBackgroundPlaybackSpeedChange(normalizeBackgroundPlaybackSpeed(value))} />
+            </div>
+            <label className="settings-switch-row">
+              <span className="settings-row-icon"><Volume2 size={16} /></span>
+              <span className="settings-row-copy">
+                <strong>Background audio</strong>
+                <small>Play sound from video backgrounds when playback is active.</small>
+              </span>
+              <input type="checkbox" checked={backgroundAudioEnabled} onChange={(event) => onBackgroundAudioEnabledChange(event.target.checked)} />
+              <span className="settings-switch" aria-hidden="true" />
+            </label>
+            <div className="settings-control-row settings-wallpaper-overlay-row">
+              <span className="settings-row-icon"><Volume2 size={16} /></span>
+              <span className="settings-row-copy">
+                <strong>Background volume</strong>
+                <small>Adjust video audio independently of notification sounds.</small>
+              </span>
+              <input className="settings-wallpaper-overlay-slider" type="range" min={0} max={100} step={1}
+                value={backgroundVolume} onChange={(event) => onBackgroundVolumeChange(normalizeBackgroundVolume(event.target.value))}
+                disabled={!backgroundAudioEnabled || !backgroundImagesEnabled} aria-label="Background volume" />
+              <output className="settings-wallpaper-overlay-value">{backgroundVolume}%</output>
+            </div>
+            <label className="settings-switch-row">
+              <span className="settings-row-icon"><ImageIcon size={16} /></span>
+              <span className="settings-row-copy">
+                <strong>Pause animated backgrounds when inactive</strong>
+                <small>Pause videos and hide GIFs when Molten Forge loses focus or is minimized.</small>
+              </span>
+              <input type="checkbox" checked={backgroundPauseInactive} onChange={(event) => onBackgroundPauseInactiveChange(event.target.checked)} />
+              <span className="settings-switch" aria-hidden="true" />
+            </label>
             {(["light", "dark"] as const).map((backgroundTheme) => {
               const customBackground = customBackgrounds[backgroundTheme];
               const label = `${backgroundTheme === "light" ? "Light" : "Dark"} background`;
@@ -237,6 +473,7 @@ function GeneralSettings({
                     )}
                     <button
                       className="settings-choose-button"
+                      title="Choose JPEG, PNG, WebP, AVIF, GIF, MP4 or WebM"
                       type="button"
                       onClick={() => onChooseBackgroundImage(backgroundTheme)}
                       disabled={backgroundPickerTheme !== null}
@@ -257,6 +494,7 @@ function GeneralSettings({
 
 export function SettingsView({
   activeSection,
+  runtimeKey, loadSystemPrompt, loadModels, promptUnavailable, modelsUnavailable, currentModel,
   cwd,
   commands,
   transcriptItems,
@@ -290,7 +528,7 @@ export function SettingsView({
               onClick={() => onSectionChange(section.id)}
               aria-current={activeSection === section.id ? "page" : undefined}
             >
-              {section.id === "general" ? <Settings2 size={16} /> : section.id === "skills" ? <BookOpen size={16} /> : section.id === "tools" ? <Wrench size={16} /> : <Puzzle size={16} />}
+              {section.id === "general" ? <Settings2 size={16} /> : section.id === "skills" ? <BookOpen size={16} /> : section.id === "tools" ? <Wrench size={16} /> : section.id === "system-prompt" ? <FileText size={16} /> : section.id === "models" ? <Layers size={16} /> : section.id === "tts" ? <Volume2 size={16} /> : <Puzzle size={16} />}
               <span>{section.label}</span>
             </button>
           ))}
@@ -307,6 +545,9 @@ export function SettingsView({
           <strong>{SETTINGS_SECTIONS.find((section) => section.id === activeSection)?.label ?? "General"}</strong>
         </header>
         {activeSection === "general" ? <GeneralSettings {...generalProps} /> :
+          activeSection === "tts" ? <SpeechSettingsPanel /> :
+          activeSection === "system-prompt" ? <PiSystemPromptSettings key={runtimeKey} load={loadSystemPrompt} unavailable={promptUnavailable} cwd={cwd} /> :
+          activeSection === "models" ? <PiModelsSettings key={runtimeKey} load={loadModels} unavailable={modelsUnavailable} currentModel={currentModel} /> :
           activeSection === "tools" ? <PiToolsSettings items={transcriptItems} /> :
           activeSection === "skills" ? <PiSkillsSettings cwd={cwd} commands={commands} onReloadSkills={onReloadSkills} reloadDisabled={reloadDisabled} /> :
           <PiResourcesSettings cwd={cwd} commands={commands} />}

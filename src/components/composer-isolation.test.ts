@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const appSource = readFileSync(fileURLToPath(new URL("../App.tsx", import.meta.url)), "utf8");
+const sizingSource = readFileSync(new URL("../core/message-queue.ts", import.meta.url), "utf8");
 const composerStart = appSource.indexOf("const Composer = memo(function Composer");
 const appStart = appSource.indexOf("export default function App()");
 const composerSource = appSource.slice(composerStart, appStart);
@@ -37,14 +38,17 @@ describe("composer render isolation", () => {
 
   it("keeps textarea auto-resize local to Composer", () => {
     expect(composerSource).toContain("const textareaRef = useRef<HTMLTextAreaElement | null>(null)");
-    expect(composerSource).toContain('textarea.style.height = "auto"');
+    expect(composerSource).toContain("resizeComposerTextarea(textarea, onComposerResize)");
+    expect(composerSource).not.toContain('textarea.style.height = "auto"');
+    expect(sizingSource).toContain('position: "fixed"');
+    expect(sizingSource).toContain("if (textarea.style.height === nextHeight) return;");
     expect(rootAppSource).not.toContain("composerTextareaRef");
   });
 
   it("starts with one editable row while preserving auto-growth for multiline drafts", () => {
     expect(composerSource).toContain("rows={1}");
-    expect(composerSource).toContain("textarea.scrollHeight");
-    expect(composerSource).toContain("textareaHeightLimit(");
+    expect(sizingSource).toContain("measure.scrollHeight");
+    expect(sizingSource).toContain("textareaHeightLimit(");
   });
 
   it("keeps transcript rendering memoized independently of Composer", () => {

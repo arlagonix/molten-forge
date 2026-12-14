@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TranscriptItem } from "./chat-logic";
-import { buildTranscriptTurns, groupTranscriptItems } from "./chat-logic";
-import { activeSemiCompactActivity, groupCompactActivityGroups, readTimelineMode, summarizeCompactActivity, splitCompletedWork, completedWorkDisclosure, firstUnsettledTurnIndex, isUnsettledWorkTurn } from "./timeline-detail";
+import { buildTranscriptTurns, finalRequestMetadata, groupTranscriptItems } from "./chat-logic";
+import { activeSemiCompactActivity, groupCompactActivityGroups, readTimelineMode, summarizeCompactActivity, splitCompletedWork, completedWorkDisclosure, completedWorkFooter, firstUnsettledTurnIndex, isUnsettledWorkTurn, shouldAnimateCompletedWork, keepInterruptedWorkOpen } from "./timeline-detail";
 
 const tool = (id: string, title: string, state: TranscriptItem["state"] = "done", toolBatchId?: string): TranscriptItem =>
   ({ id, kind: "tool", title, state, text: "", toolBatchId });
@@ -21,22 +21,25 @@ it("defaults to Compact, respects Full and survives unavailable storage", () => 
 describe("Compact summary", () => {
   it("counts each tool explicitly in first-use order, not a confusing total", () => {
     expect(summarizeCompactActivity([thought("t"), tool("a", "read"), tool("b", "write"), tool("c", "read"), tool("d", "write"), tool("e", "read")]))
-      .toEqual({ label: "Used 3 Read, 2 Write", running: false, errors: 0, interrupted: 0 });
+      .toEqual({ label: "Used 3 Read, 2 Write, 1 Thinking", running: false, errors: 0, interrupted: 0 });
   });
-  it("shows thought counts only for groups without tools", () => {
-    expect(summarizeCompactActivity([thought("a")]).label).toBe("Used 1 Thought");
-    expect(summarizeCompactActivity([thought("a"), thought("b")]).label).toBe("Used 2 Thoughts");
-    expect(summarizeCompactActivity([thought("a", "running")]).label).toBe("Thinking");
+  it("counts Thinking in both thinking-only and mixed-tool summaries", () => {
+    expect(summarizeCompactActivity([thought("a")]).label).toBe("Used 1 Thinking");
+    expect(summarizeCompactActivity([thought("a"), thought("b")]).label).toBe("Used 2 Thinking");
+    expect(summarizeCompactActivity([thought("a", "running")]).label).toBe("Using 1 Thinking");
+    expect(summarizeCompactActivity([thought("a"), tool("b", "Read"), thought("c"), thought("d"), tool("e", "Bash")]).label)
+      .toBe("Used 1 Read, 1 Bash, 3 Thinking");
+    expect(summarizeCompactActivity([tool("a", "Bash")]).label).toBe("Used 1 Bash");
   });
   it("keeps running, error, and interrupted states from every activity", () => {
     expect(summarizeCompactActivity([thought("a"), tool("b", "Shell", "running"), tool("c", "Edit", "error"), tool("d", "Read", "interrupted")]))
-      .toEqual({ label: "Using 1 Shell, 1 Edit, 1 Read", running: true, errors: 1, interrupted: 1 });
+      .toEqual({ label: "Using 1 Shell, 1 Edit, 1 Read, 1 Thinking", running: true, errors: 1, interrupted: 1 });
   });
   it("ignores maintenance, never infers parallelism from adjacency", () => {
     expect(summarizeCompactActivity([
       thought("a"), { ...tool("comp", "Compact"), runtimeRole: "session-maintenance" },
       tool("b", "Read", "done", "batch1"), tool("c", "Read", "done", "batch2"),
-    ]).label).toBe("Used 2 Read");
+    ]).label).toBe("Used 2 Read, 1 Thinking");
   });
 });
 
@@ -77,7 +80,7 @@ describe("Compact presentation grouping", () => {
     if (activity[0].kind !== "activity") throw Error("expected disclosure");
     expect(activity[0].blocks.map((block) => block.map((item) => item.id))).toEqual([["a"], ["b", "c", "d"]]);
     expect(summarizeCompactActivity(activity[0].items)).toEqual({
-      label: "Used 2 Bash, 1 Read", running: false, errors: 2, interrupted: 0,
+      label: "Used 2 Bash, 1 Read, 1 Thinking", running: false, errors: 2, interrupted: 0,
     });
   });
   it("preserves tool batch IDs and item identity through the display projection", () => {
@@ -130,9 +133,13 @@ describe("Semi Compact live activity frontier", () => {
     expect(activity([...items, thought("new", "running")])?.groupKey).toBe("compact-new");
   });
 
-  it("does not reopen activity across retry, maintenance, or system boundaries", () => {
+  it("keeps the live episode open across retry but not maintenance or system boundaries", () => {
     const prefix = [prose("user", "user"), thought("reason"), tool("tool", "Bash")];
-    expect(activity([...prefix, prose("retry", "retry")])).toBeNull();
+    const retry = { ...prose("retry", "retry"), state: "running" as const };
+    expect(activity([...prefix, retry])?.groupKey).toBe("compact-reason");
+    expect(activity([...prefix, { ...retry, state: "error" }])?.groupKey).toBe("compact-reason");
+    expect(activity([...prefix, retry], false)).toBeNull();
+    expect(activity([...prefix, retry, thought("next", "running")])?.groupKey).toBe("compact-next");
     expect(activity([...prefix, { ...tool("compact", "Compact"), runtimeRole: "session-maintenance" }])).toBeNull();
     expect(activity([...prefix, prose("notice", "system")])).toBeNull();
   });
@@ -167,6 +174,27 @@ describe("completed work disclosure", () => {
     expect(splitCompletedWork(afterAnswer)).toEqual({ earlier: afterAnswer.slice(0, 2), visible: afterAnswer.slice(2) });
     expect(splitCompletedWork([thought("t"), prose("answer"), prose("error", "error")]))
       .toEqual({ earlier: [thought("t")], visible: [prose("answer"), prose("error", "error")] });
+  });
+
+  it("keeps interrupted work containing earlier assistant prose open by default", () => {
+    const earlier = [thought("t"), prose("update"), tool("bash", "Bash")];
+    const abort = { ...prose(""), state: "interrupted" as const, modelStopReason: "aborted" };
+    expect(keepInterruptedWorkOpen(earlier, [...earlier, abort])).toBe(true);
+    expect(keepInterruptedWorkOpen(earlier, [...earlier, { ...tool("read", "Read", "interrupted") }])).toBe(true);
+    expect(keepInterruptedWorkOpen(earlier, [...earlier, prose("final")])).toBe(false);
+    expect(keepInterruptedWorkOpen([thought("t")], [thought("t"), abort])).toBe(false);
+    expect(keepInterruptedWorkOpen([prose("  ")], [prose("  "), abort])).toBe(false);
+  });
+
+  it("folds in-run extension events like tools without hiding the final answer", () => {
+    const event = { ...prose("terminal finished", "system"), extensionMessage: true as const };
+    const items = [thought("first"), tool("start", "Bash"), prose("launched"), event, thought("second"), prose("done")];
+    expect(splitCompletedWork(items)).toEqual({ earlier: items.slice(0, -1), visible: items.slice(-1) });
+    const triggered = [event, thought("second"), prose("done")];
+    expect(splitCompletedWork(triggered)).toEqual({ earlier: triggered.slice(0, -1), visible: triggered.slice(-1) });
+    expect(splitCompletedWork([event])).toBeNull();
+    const trailing = [tool("start", "Bash"), prose("final"), event];
+    expect(splitCompletedWork(trailing)).toEqual({ earlier: trailing.slice(0, 1), visible: trailing.slice(1) });
   });
 
   it("never folds maintenance-only, retries-only or plain assistant text", () => {
@@ -205,4 +233,84 @@ describe("completed work disclosure", () => {
   it("never folds session maintenance into a fake assistant work disclosure", () => {
     expect(splitCompletedWork([{ ...tool("compact", "Compact"), runtimeRole: "session-maintenance" }, prose("answer")])).toBeNull();
   });
+
+  it("animates only the automatic transition of a mounted live run to completed work", () => {
+    expect(shouldAnimateCompletedWork(true, false, true)).toBe(true);
+    // Running runs, historical hydration, re-renders and non-activity turns
+    // never receive the automatic animation.
+    expect(shouldAnimateCompletedWork(true, true, true)).toBe(false);
+    expect(shouldAnimateCompletedWork(false, false, true)).toBe(false);
+    expect(shouldAnimateCompletedWork(true, false, false)).toBe(false);
+    expect(shouldAnimateCompletedWork(false, true, true)).toBe(false);
+  });
+});
+
+
+describe("completed work metadata at extension boundaries", () => {
+  const notice = { ...prose("extension", "system"), extensionMessage: true as const };
+  const request = { ...prose("intermediate"), model: "test-model", timestamp: 1000, modelDurationMs: 1000, modelOutputTokens: 20, modelStopReason: "toolUse" };
+  const lastTool = { ...tool("wait", "terminal_wait"), timestamp: 3000, modelDurationMs: 1000, completedAt: 6000 };
+  const final = { ...prose("final"), timestamp: 7000, model: "test-model", modelDurationMs: 2000, durationMs: 8000, modelStopReason: "stop" };
+  const turn = (agentItems: TranscriptItem[]) => ({ key: "turn", userItems: [], agentItems });
+  const footer = (items: TranscriptItem[], mode: "compact" | "semi-compact" | "full" = "compact", unsettled = false) => {
+    const t = turn(items);
+    return completedWorkFooter(t, completedWorkDisclosure(items, mode, unsettled), unsettled ? undefined : finalRequestMetadata(t));
+  };
+  it("restores hidden assistant metadata before an extension when a run ends with tools", () => {
+    const settledTool = { ...lastTool, durationMs: 5000 };
+    expect(footer([request, settledTool, notice])).toEqual({ item: request, durationMs: 5000 });
+    expect(footer([request, settledTool, notice], "semi-compact")?.item).toBe(request);
+  });
+  it("does not create a second footer for an in-run extension event", () => {
+    expect(footer([request, lastTool, notice, thought("next"), final])).toBeUndefined();
+  });
+  it("uses the final tool's native metadata for a folded tool-only run", () => {
+    const nativeTool = { ...lastTool, model: "test-model", modelOutputTokens: 42, modelStopReason: "toolUse", durationMs: 3000 };
+    expect(footer([nativeTool])).toEqual({ item: nativeTool, durationMs: 3000 });
+  });
+  it("does not duplicate a normal final assistant footer or invent extension metadata", () => {
+    expect(footer([request, lastTool, final])).toBeUndefined();
+    expect(footer([notice])).toBeUndefined();
+    expect(footer([tool("unknown", "Bash"), notice, final])).toBeUndefined();
+    expect(footer([request, lastTool, notice, final], "full")).toBeUndefined();
+    expect(footer([request, lastTool, notice, final], "compact", true)).toBeUndefined();
+  });
+});
+
+
+it("groups extension events with tool activity without inventing tool state or parallel batches", () => {
+  const event: TranscriptItem = { id: "extension", kind: "system", title: "background-terminal-result", text: "Finished", extensionMessage: true };
+  const items = [thought("t"), tool("a", "Bash"), event, tool("b", "Read")];
+  const groups = groupCompactActivityGroups(groupTranscriptItems(items));
+  expect(groups).toEqual([{ kind: "activity", key: "compact-t", items, blocks: [items] }]);
+  expect(summarizeCompactActivity(items)).toEqual({ label: "Used 1 Bash, 1 Extension, 1 Read, 1 Thinking", running: false, errors: 0, interrupted: 0 });
+  expect(event.kind).toBe("system");
+  expect(event.toolBatchId).toBeUndefined();
+  expect(event.state).toBeUndefined();
+});
+
+it("renders extension-only activity directly, even when a triggered run ends in an empty interruption", () => {
+  const event: TranscriptItem = { id: "notice", kind: "system", extensionMessage: true, text: "Terminal finished", runId: "r2" };
+  const aborted: TranscriptItem = { id: "abort", kind: "assistant", text: "", state: "interrupted", modelStopReason: "aborted", model: "test-model", runId: "r2" };
+  const turn = buildTranscriptTurns([event, aborted])[0];
+  expect(completedWorkDisclosure(turn.agentItems, "compact", false)).toBeNull();
+  expect(groupCompactActivityGroups(groupTranscriptItems(turn.agentItems))).toEqual([
+    { kind: "single", item: event },
+  ]);
+  // Actual interrupted model request metadata still belongs to its own run.
+  expect(finalRequestMetadata(turn)).toBe(aborted);
+  const event2 = { ...event, id: "notice2" };
+  expect(groupCompactActivityGroups(groupTranscriptItems([event, event2]))).toEqual([
+    { kind: "single", item: event }, { kind: "single", item: event2 },
+  ]);
+});
+
+
+it("never summarizes a direct Shell command as agent work", () => {
+  const command = { ...tool("cmd", "Shell", "running"), runtimeRole: "user-shell" as const, runId: null };
+  const groups = groupCompactActivityGroups(groupTranscriptItems([command]));
+  expect(groups).toEqual([{kind:"single",item:command}]);
+  expect(splitCompletedWork([command])).toBeNull();
+  expect(activeSemiCompactActivity(buildTranscriptTurns([command]), true)).toBeNull();
+  expect(completedWorkDisclosure([command], "compact", false)).toBeNull();
 });

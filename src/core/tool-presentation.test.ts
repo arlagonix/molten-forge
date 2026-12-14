@@ -122,11 +122,13 @@ describe("tool terminal summaries", () => {
 });
 
 describe("streaming tool output", () => {
-  it("preserves output across empty sentinels, cumulative snapshots, and delta chunks", () => {
+  it("replaces Pi's cumulative snapshots rather than appending duplicate output", () => {
     expect(mergeStreamingToolOutput("first", "")).toBe("first");
     expect(mergeStreamingToolOutput("first", "first second")).toBe("first second");
-    expect(mergeStreamingToolOutput("first", " second")).toBe("first second");
-    expect(mergeStreamingToolOutput("first second", "second")).toBe("first second");
+    expect(mergeStreamingToolOutput("first", " second")).toBe(" second");
+    // Bash sends a rolling tail once its output limit is reached.
+    expect(mergeStreamingToolOutput("line 1\nline 2", "line 2\nline 3")).toBe("line 2\nline 3");
+    expect(mergeStreamingToolOutput("long previous snapshot", "shorter recent snapshot")).toBe("shorter recent snapshot");
   });
 });
 

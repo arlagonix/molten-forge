@@ -20,7 +20,7 @@ describe("Pi Skills Settings visual structure", () => {
     expect(html).toContain("pi-skill-detail-pane");
     expect(html).not.toContain("settings-page-content");
     expect(settingsSource).toContain('activeSection === "skills" ? <PiSkillsSettings');
-    expect(css).toMatch(/\.pi-skills-workspace\s*\{[^}]*grid-template-columns:\s*var\(--settings-sidebar-width, 260px\) minmax\(0, 1fr\)/);
+    expect(css).toMatch(/\.pi-skills-workspace\s*\{[^}]*grid-template-columns:\s*minmax\(180px, min\(38%, calc\(var\(--settings-sidebar-width, 260px\) \* 1\.3\)\)\) minmax\(0, 1fr\)/);
   });
   it("keeps both panes independent and full-height, with the old separate header", () => {
     expect(css).toContain(".pi-skills-list-scroll { flex: 1;");
@@ -40,7 +40,7 @@ describe("Pi Skills Settings visual structure", () => {
     expect(skillsSource).toContain("open_pi_resource_root");
     for (const disallowed of ["Create skill", "Enable skills globally", "Clone", "Delete", "Save skill"]) expect(skillsSource).not.toContain(disallowed);
   });
-  it("matches the sibling Settings sidebar widths and header/footer heights", () => {
+  it("keeps the sibling Settings header/footer heights while widening the Skills list", () => {
     expect(css).toMatch(/\.settings-workspace\s*\{[\s\S]*?grid-template-columns: var\(--settings-sidebar-width, 260px\) minmax\(0, 1fr\)/);
     expect(css).toMatch(/\.pi-skills-search-header\s*\{[^}]*height: 41px;/);
     expect(css).toMatch(/\.pi-skill-detail-header\s*\{[^}]*height: 41px;/);
@@ -73,8 +73,14 @@ describe("Pi Skills Settings visual structure", () => {
     expect(css).toMatch(/\.pi-skill-icon-button\s*\{[^}]*padding: 0;/);
     expect(css).toMatch(/\.pi-skill-icon-button svg\s*\{[^}]*display: block;/);
   });
-  it("gives the description more height and fits the read-only dialog to viewport minus 16px per side", () => {
-    expect(css).toMatch(/\.pi-skill-description\s*\{[^}]*min-height: 112px;[^}]*max-height: 158px;/);
+  it("clamps the plain description to five lines and fits the read-only dialog to viewport minus 16px per side", () => {
+    expect(css).toMatch(/\.pi-skill-description\s*\{[^}]*-webkit-line-clamp: 5;/);
+    expect(css).toMatch(/\.pi-skill-description\.is-expanded\s*\{[^}]*max-height: none;/);
+    expect(skillsSource).toContain('expanded ? "Show less" : "Show more"');
+    expect(skillsSource).toContain('invoke<string>("read_pi_skill_tree"');
+    expect(skillsSource.indexOf('Folder structure')).toBeGreaterThan(skillsSource.indexOf('pi-skill-editor-frame'));
+    expect(css).toMatch(/\.pi-skills-search-header\s*\{[^}]*padding: 0;/);
+    expect(css).toMatch(/\.pi-skills-search-box\s*\{[^}]*height: 100%;[^}]*border: 0;/);
     expect(css).toMatch(/\.pi-skill-view-overlay\s*\{[^}]*padding: 16px;/);
     expect(css).toMatch(/\.pi-skill-view-dialog\s*\{[^}]*height: calc\(100dvh - 32px\);/);
   });

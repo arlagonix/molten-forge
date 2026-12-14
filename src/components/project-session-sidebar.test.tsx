@@ -117,6 +117,28 @@ describe("project quick-action hover styling", () => {
   });
 });
 
+describe("project quick-action overlay and name reveal", () => {
+  it("retains the full project title, one marquee, and separately labeled actions", () => {
+    const long = "very-very-long-project-title-for-a-narrow-sidebar";
+    const markup = render({ cwd: `/repo/${long}`, recentProjects: ["/another"] });
+    expect(markup).toContain(`aria-label="${long}"`);
+    expect(markup).toContain("project-path-viewport project-session-name");
+    expect(markup).toContain(`title="/repo/${long}"`);
+    expect(markup).toContain(`aria-label="New session in ${long}"`);
+  });
+
+  it("overlays actions instead of reserving hidden flex width and reveals them on keyboard focus", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const css = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
+    expect(css).toMatch(/\.project-session-heading \.project-session-new\s*\{ right: 6px; \}/);
+    expect(css).toMatch(/\.project-session-heading \.project-session-explorer,\s*\.project-session-heading \.project-session-new\s*\{[^}]*position: absolute;/);
+    expect(css).toMatch(/\.project-session-heading:is\(:hover, :focus-within\) \.project-session-activate \{ padding-right:/);
+    expect(css).toContain("project-session-name-reveal");
+    expect(css).toMatch(/@media \(hover: none\) and \(any-hover: none\) and \(pointer: coarse\)/);
+  });
+});
+
 describe("project list cap and reachability", () => {
   const manyProjects = Array.from({ length: 30 }, (_, index) => `/repo/p${index}`);
   const manySummaries = manyProjects.map((cwd) => ({ cwd, activityTimestamp: "2026-10-21T10:00:00Z" }));
@@ -174,4 +196,85 @@ describe("project list cap and reachability", () => {
     expect(markup).toContain('aria-label="p29"');
     expect(markup).toContain('aria-label="p0"');
   });
+});
+
+
+describe("threaded sidebar and session actions", () => {
+  it("keeps forks of forks in their family and offers a flat view", () => {
+    const nested: SidebarSession[] = [
+      {...sessions[0],name:"Parent"}, {...sessions[1],name:"Child",parentSessionPath:sessions[0].path}, {...sessions[2],name:"Grandchild",parentSessionPath:sessions[1].path},
+    ];
+    const threaded = render({sessions:nested,onRenameSession:() => {},onRevealSession:() => {},onDeleteSession:() => {}});
+    expect(threaded).toContain("Collapse forks of Parent");
+    expect(threaded).toContain("Collapse forks of Child");
+    expect(threaded).toContain("Actions for Grandchild");
+    expect(threaded).toContain("--session-depth:2");
+    expect(render({sessions:nested,viewMode:"flat"})).not.toContain("Collapse forks of");
+  });
+});
+
+it("shows incognito between project actions without making it a saved session", () => {
+  const markup = render({ sessions: [], activeSessionPath: null, incognito: true, onNewIncognito: () => {}, onCloseIncognito: () => {} });
+  expect(markup.indexOf("project-session-explorer")).toBeLessThan(markup.indexOf("project-session-incognito"));
+  expect(markup.indexOf("project-session-incognito")).toBeLessThan(markup.indexOf("project-session-new"));
+  expect(markup).toContain("Close incognito session");
+  expect(markup).not.toContain("No saved conversations");
+  expect(markup).not.toContain("Actions for Incognito session");
+});
+
+it("allows saved-history navigation while the sole Pi runtime works elsewhere", () => {
+  const markup = render({ newSessionBusy: true, runtimeBusy: true, workingSessionPath: sessions[0].path,
+    activeSessionPath: sessions[1].path, viewingRuntime: false });
+  expect(markup).toContain('aria-label="Pi working"');
+  expect(markup).toContain('aria-label="Pi working in this project"');
+  expect(markup).toMatch(/class="session-row project-session-row active"(?![^>]*disabled)[^>]*>/);
+  expect(markup).toMatch(/aria-label="New session in another"[^>]*disabled/);
+});
+
+
+it("shows a live first prompt before Pi persists a session, even while browsing another chat", () => {
+  const markup = render({ sessions: [], activeSessionPath: null, pendingRuntimeTitle: "Write a new file", runtimeBusy: true, newSessionBusy: true, viewingRuntime: false, onReturnToRuntime: () => {} });
+  expect(markup).toContain("Write a new file");
+  expect(markup).toContain('aria-label="Pi working"');
+  expect(markup).not.toContain("No saved conversations");
+  expect(markup).not.toContain("Actions for Write a new file");
+});
+
+it("does not render the transient runtime row inside a different project", () => {
+  const markup = render({ cwd: "/another", runtimeProject: "/repo", pendingRuntimeTitle: "Write a new file", runtimeBusy: true, viewingRuntime: false });
+  expect(markup).not.toContain("Write a new file");
+});
+
+it("keeps the row menu hidden while disabled and replaces either trailing status when enabled", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const css = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
+  // The two-class selector must outrank the global button:disabled opacity.
+  expect(css).toMatch(/\.session-row-host\s+\.session-row-menu-trigger\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/);
+  expect(css).toMatch(/\.session-row-host\.menu-open\s+\.session-row-menu-trigger:not\(:disabled\)\s*\{[^}]*opacity:\s*1;/);
+  expect(css).toMatch(/\.session-row-host:has\(\.session-row-menu-trigger:not\(:disabled\)\):is\(:hover,\s*:focus-within,\s*\.menu-open\)\s+:is\(\.session-date,\s*\.session-working-spinner\)\s*\{[^}]*visibility:\s*hidden;/);
+  const markup = render({ runtimeBusy: true, newSessionBusy: true, workingSessionPath: sessions[0].path, onRenameSession: () => {} });
+  expect(markup).toContain('aria-label="Pi working"');
+  expect(markup).toMatch(/aria-label="Actions for Conversation 0"[^>]*disabled/);
+});
+
+
+it("shows only a loading spinner on the destination throughout a session switch", () => {
+  const destination = sessions[1];
+  // Pi may still report the old active session while switch_session is pending.
+  for (const activeSessionPath of [sessions[0].path, destination.path]) {
+    for (const newSessionBusy of [false, true]) {
+      const markup = render({ activeSessionPath, newSessionBusy,
+        loadingSessionPath: destination.path, onRenameSession: () => {} });
+      const row = markup.match(/<button[^>]*title="Conversation 1"[^>]*>[\s\S]*?<\/button>/)?.[0];
+      expect(row).toContain('aria-label="Loading conversation"');
+      expect(row).not.toContain('session-date');
+      expect(markup).toMatch(/aria-label="Actions for Conversation 1"[^>]*disabled/);
+      const other = markup.match(/<button[^>]*title="Conversation 0"[^>]*>[\s\S]*?<\/button>/)?.[0];
+      expect(other).toContain('session-date');
+    }
+  }
+  const settled = render({ activeSessionPath: destination.path, loadingSessionPath: null, onRenameSession: () => {} });
+  expect(settled).not.toContain('aria-label="Loading conversation"');
+  expect(settled).not.toMatch(/aria-label="Actions for Conversation 1"[^>]*disabled/);
 });

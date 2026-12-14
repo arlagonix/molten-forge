@@ -3,6 +3,17 @@ import { describe, expect, it } from "vitest";
 import { MarkdownRenderer } from "./markdown-renderer";
 
 describe("MarkdownRenderer contracts", () => {
+  it("keeps GFM task checkboxes inside their list items", () => {
+    const html = renderToStaticMarkup(
+      <MarkdownRenderer content={"- [x] Completed task\n- [ ] Pending task\n- Ordinary bullet"} />,
+    );
+    expect(html).toContain('class="contains-task-list"');
+    expect(html).toContain('class="task-list-item"');
+    expect(html).toMatch(/<li class="task-list-item"><input[^>]*type="checkbox"[^>]*>\s*Completed task<\/li>/);
+    expect(html).toMatch(/<li class="task-list-item"><input[^>]*type="checkbox"[^>]*>\s*Pending task<\/li>/);
+    expect(html).toContain('<li>Ordinary bullet</li>');
+  });
+
   it("wraps GFM tables in a dedicated horizontal scroll container", () => {
     const html = renderToStaticMarkup(
       <MarkdownRenderer content={"| A | B |\n| --- | --- |\n| one | two |"} />,
@@ -27,6 +38,22 @@ describe("MarkdownRenderer contracts", () => {
     expect(html).not.toContain('chat-code-action-active');
     expect(html).toContain('aria-label="Copy code"');
     expect(html).toContain('aria-label="Download file.ts"');
+  });
+
+  it("shows a safe Mermaid preview by default and lets the reader reveal its source", () => {
+    const html = renderToStaticMarkup(<MarkdownRenderer content={"```mermaid\nflowchart TD\n A --> B\n```"} />);
+    expect(html).toContain(">mermaid<");
+    expect(html).toContain('aria-label="Show Mermaid source"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain("Rendering diagram");
+    expect(html).not.toContain('data-language="mermaid"');
+  });
+
+  it("recognizes mmd as Mermaid while leaving other fenced code unchanged", () => {
+    const html = renderToStaticMarkup(<MarkdownRenderer content={"```mmd\ngraph LR\n A --> B\n```"} />);
+    expect(html).toContain('aria-label="Show Mermaid source"');
+    const codeHtml = renderToStaticMarkup(<MarkdownRenderer content={"```ts\nconst x = 1\n```"} />);
+    expect(codeHtml).not.toContain('aria-label="Show Mermaid source"');
   });
 
   it("keeps unlabeled fences as text", () => {

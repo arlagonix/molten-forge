@@ -18,6 +18,9 @@ describe("chat scroll integration contracts", () => {
     expect(appSource).toContain("const VirtualMarkdownMeasuredBlock = memo");
     expect(appSource).toMatch(/const observer = new ResizeObserver\(measure\);[\s\S]{0,80}observer\.observe\(element\)/);
     expect(appSource).toContain("onMeasuredHeight={updateMeasuredBlockHeight}");
+    expect(styles).toMatch(/\.virtual-markdown-block\s*\{[^}]*display:\s*flow-root;/);
+    expect(styles).not.toMatch(/\.virtual-markdown-block\s*\{[^}]*position:\s*absolute;/);
+    expect(appSource).toContain("markdownFlowSpacing(offsets, startIndex, visibleBlocks.length)");
   });
 
   it("ends Thinking as soon as assistant text begins, not at agent settlement", () => {
@@ -33,10 +36,45 @@ describe("chat scroll integration contracts", () => {
   });
 
   it("flushes frozen generation once at agent_settled and preserves a logical reader anchor", () => {
-    expect(appSource).toMatch(/case "agent_settled"[\s\S]{0,2500}flushFrozenTranscriptAtSettle\(\)/);
+    const settlement = appSource.slice(appSource.indexOf('case "agent_settled"'), appSource.indexOf('case "message_start"'));
+    expect(settlement).toContain("flushFrozenTranscriptAtSettle()");
     expect(appSource).toMatch(/holdReaderAnchorThroughFinalFlush\(\)[\s\S]{0,180}setFrozenTranscriptItems\(null\)/);
     expect(appSource).toContain("captureReaderScrollAnchor()");
     expect(appSource).toContain("readerScrollTopForAnchor({");
+  });
+
+  it("lets inner tool/Thinking/CodeMirror scrolling work without freezing live Pi updates", () => {
+    expect(appSource).toContain('const overflowY = window.getComputedStyle(element).overflowY;');
+    expect(appSource).toContain('nestedScrollerCanConsumeWheel(element.scrollTop, element.scrollHeight, element.clientHeight, event.deltaY)');
+    expect(appSource).toContain('shouldKeepLiveFollowOnActivityInteraction(isStreamingRef.current, shouldAutoScroll.current)');
+  });
+
+  it("does not force a bottom jump or reset virtual rows whenever focus returns", () => {
+    const recoverStart = appSource.indexOf("const recoverLiveTranscriptOnReturn = useCallback");
+    const recoverEnd = appSource.indexOf("const flushFrozenTranscriptAtSettle", recoverStart);
+    const recover = appSource.slice(recoverStart, recoverEnd);
+    expect(recover).toContain('if (action !== "resume") return;');
+    expect(recover).not.toContain("scheduleScrollToBottom(true");
+    expect(recover).not.toContain('action === "remeasure"');
+  });
+
+  it("renders a live streamed tool preview in collapsed Compact activity", () => {
+    const start = appSource.indexOf("function CompactRuntimeTranscriptGroup(");
+    const end = appSource.indexOf("const MemoCompactRuntimeTranscriptGroup", start);
+    const body = appSource.slice(start, end);
+    expect(body).toContain('const livePreview = activeItem?.kind === "tool"');
+    expect(body).toContain("<LiveActivityPreview");
+    expect(body).toContain("!expanded && livePreview");
+  });
+
+  it("does not freeze a short chat on empty-scroll wheel, Up, or scrollbar-gutter input", () => {
+    expect(appSource).toContain("chatHasScrollableContent(transcript)");
+    expect(appSource).toContain("!transcriptRef.current || !chatHasScrollableContent(transcriptRef.current)");
+    expect(appSource).toContain("if (!chatHasScrollableContent(transcript)) return;");
+    expect(appSource).toContain("liveTranscriptForegroundAction({");
+    expect(appSource).toContain("window.addEventListener(\"focus\", onWindowReturn)");
+    expect(appSource).toContain("document.addEventListener(\"visibilitychange\", onWindowReturn)");
+    expect(appSource).toContain("virtualizer.measure()");
   });
 
   it("lets explicit reader input own the viewport until the reader actually reaches bottom", () => {
@@ -55,7 +93,29 @@ describe("chat scroll integration contracts", () => {
     expect(appSource).toMatch(
       /virtualizer\.shouldAdjustScrollPositionOnItemSizeChange\s*=\s*disableVirtualizerScrollCorrection[\s\S]{0,100}\?\s*\(\)\s*=>\s*false/,
     );
-    expect(appSource).toContain("disableVirtualizerScrollCorrection={isStreaming || visualFlushSettling}");
+    expect(appSource).toContain("disableVirtualizerScrollCorrection={autoScrollEnabled || isStreaming || visualFlushSettling || Boolean(reloadViewport)}");
+  });
+
+  it("keeps the bottom controller in charge during idle layout changes and composer typing", () => {
+    const composer = appSource.slice(appSource.indexOf("const preserveViewportOnComposerResize"), appSource.indexOf("const resumeAutoFollow"));
+    expect(composer).toMatch(/if \(shouldAutoScroll\.current\) \{[\s\S]*?before\.scrollTop !== after\.scrollTop[\s\S]*?scheduleScrollToBottom\(\);\s*return;/);
+    const effect = appSource.slice(appSource.indexOf("  useLayoutEffect(() => {\n    if (readerScrollLockRef.current)"), appSource.indexOf("  useEffect(() => {\n    const handleDocumentKeyDown"));
+    expect(effect).not.toContain("isStreamingRef.current && shouldAutoScroll.current");
+    expect(effect).toContain("if (shouldAutoScroll.current)");
+  });
+
+  it("refreshes short-transcript geometry without a scroll event", () => {
+    expect(appSource).toContain("transcriptFlowSpacing(virtualItems, scrollMargin, virtualizer.getTotalSize())");
+    expect(appSource).toMatch(/marginTop:\s*renderAllTurns[\s\S]{0,120}flowSpacing\.before\[visibleIndex\]/);
+    expect(appSource).toContain('style={{ height: flowSpacing.after }}');
+    expect(appSource).toContain('ref={virtualizer.measureElement}');
+    expect(appSource).toContain('[transcriptRef, remeasureMountedTurns, turns.length > 0]');
+    expect(appSource).toContain('[turnKeySignature]');
+    expect(appSource).toContain('shouldRenderAllTurns(turns.length)');
+    expect(appSource).toContain('includeTranscriptTail(defaultRangeExtractor(range), range.count, followLatest)');
+    expect(appSource).toContain('!renderAllTurns && flowSpacing.after > 0');
+    expect(appSource).toMatch(/virtualizer\.measure\(\);[\s\S]{0,500}virtualizer\.measureElement\(row\)/);
+    expect(appSource).toContain('if (freezeVisuals && transcript && !chatHasScrollableContent(transcript)) return;');
   });
 
   it("keeps native browser scroll anchoring disabled like old Molten Forge", () => {
@@ -68,7 +128,8 @@ describe("chat scroll integration contracts", () => {
     expect(markers.length).toBeGreaterThanOrEqual(3);
     expect(appSource).toContain("target?.closest(READER_LAYOUT_INTERACTION_SELECTOR)");
     expect(appSource).toContain("keyboardActivatesReaderLayoutInteraction(event.key)");
-    expect(appSource).toMatch(/READER_LAYOUT_INTERACTION_SELECTOR[\s\S]{0,300}disableAutoFollow\(true\)/);
+    expect(appSource).toContain("shouldKeepLiveFollowOnActivityInteraction(isStreamingRef.current, shouldAutoScroll.current)");
+    expect(appSource).toMatch(/target\?\.closest\(READER_LAYOUT_INTERACTION_SELECTOR\)[\s\S]{0,450}disableAutoFollow\(true\)/);
     expect(appSource).toContain("holdReaderAnchorThroughLayoutChange()");
   });
 
@@ -99,6 +160,16 @@ describe("chat scroll integration contracts", () => {
     expect(appSource.slice(effectStart, effectEnd)).not.toContain("disableAutoFollow");
   });
 
+  it("preserves a manually reached chat bottom when typing expands the composer", () => {
+    // Composer owns its local draft/textarea measurement; App remains the only
+    // writer to transcript scrollTop and records that write as programmatic.
+    expect(appSource).toContain("onComposerResize={preserveViewportOnComposerResize}");
+    expect(appSource).toContain("targetAfterComposerResize(geometry, resize)");
+    expect(appSource).toContain("markProgrammaticScroll(80)");
+    expect(appSource).toContain("lastTranscriptScrollTopRef.current = transcript.scrollTop");
+    expect(appSource).toContain("resizeComposerTextarea(textarea, onComposerResize)");
+  });
+
   it("mirrors the rendered transcript geometry into composer-adjacent surfaces", () => {
     expect(appSource).toContain("chatContentGeometry(");
     expect(appSource).toContain('setProperty("--chat-content-physical-width"');
@@ -115,31 +186,24 @@ describe("chat scroll integration contracts", () => {
     expect(appSource).not.toContain("[chatWidth, connected, historyLoading, items.length, settingsOpen, sidebarVisible, switchingFolder]");
   });
 
-  it("measures the overlay composer and grows transcript bottom clearance without moving the composer", () => {
-    expect(appSource).toContain("const composerWrapRef = useRef<HTMLElement | null>(null)");
-    expect(appSource).toContain('ref={composerWrapRef}');
-    expect(appSource).toContain('observer.observe(composerWrap)');
-    // TranscriptView is key-mounted per session; reconnect the mask when it changes.
-    const geometryEffect = appSource.slice(appSource.indexOf("const composerWrap = composerWrapRef.current;"), appSource.indexOf("useLayoutEffect(() => {", appSource.indexOf("const composerWrap = composerWrapRef.current;") + 1));
-    expect(geometryEffect).toContain("activeSessionPath,");
-    expect(geometryEffect).toContain("observer.observe(transcript)");
-    expect(appSource).toContain('setProperty("--composer-overlay-clearance"');
-    expect(appSource).toContain("composerOverlayClearance(transcriptBottom, composerTop)");
-    expect(appSource).toContain("observer.observe(pane)");
-    expect(appSource).toContain('window.addEventListener("resize", onWindowGeometryChange)');
-    expect(appSource).toContain("holdReaderAnchorThroughLayoutChange(240)");
-    expect(appSource).toContain("scheduleScrollToBottom(true, FORCED_SCROLL_SETTLE_FRAMES)");
-    expect(styles).toMatch(/\.transcript:not\(\.transcript-empty\):not\(\.transcript-history-loading\)[\s\S]*?scroll-padding-bottom:\s*var\(--composer-overlay-clearance, 190px\)/);
-    expect(styles).toMatch(/\.transcript:not\(\.transcript-empty\):not\(\.transcript-history-loading\) \.transcript-content[\s\S]*?padding-bottom:\s*var\(--composer-overlay-clearance, 190px\)/);
-    expect(styles).toMatch(/\.composer-wrap\s*\{[\s\S]*?position:\s*absolute;/);
+  it("lets the chat grid own composer height and clips the transcript before the dock", () => {
+    expect(styles).toMatch(/\.chat-pane\s*\{[^}]*grid-template-rows:\s*minmax\(min\(160px, 33%\), 1fr\) minmax\(0, auto\);/);
+    expect(styles).toMatch(/\.chat-pane > \.composer-dock\s*\{[^}]*position:\s*relative;/);
+    expect(styles).toMatch(/\.chat-pane > \.composer-dock\s*\{[^}]*grid-row:\s*2;/);
+    expect(styles).toMatch(/\.transcript-frame\s*\{[^}]*grid-row:\s*1;/);
+    expect(styles).toMatch(/\.transcript-frame > \.transcript\s*\{[^}]*height:\s*100%;/);
+    expect(appSource).toContain('className={`transcript-frame');
+    expect(appSource).toContain('className="composer-dock"');
+    expect(appSource).not.toContain('setProperty("--composer-fade-inset"');
+    expect(appSource).not.toContain('setProperty("--composer-overlay-clearance"');
   });
 
-  it("fades timeline content beneath the floating composer without adding blur or changing scroll geometry", () => {
-    expect(appSource).toContain("composerFadeInset(transcriptBottom, composerTop)");
-    expect(appSource).toContain('setProperty("--composer-fade-inset"');
-    expect(styles).toMatch(/\.transcript:not\(\.transcript-empty\):not\(\.transcript-history-loading\)\s*\{[^}]*mask-image:\s*linear-gradient\(to top,/);
-    expect(styles).toMatch(/-webkit-mask-image:\s*linear-gradient\(to top,/);
-    expect(styles).toContain("var(--composer-fade-inset, 0px)");
+  it("fades only the last pixels of the clipped transcript instead of measuring composer overlap", () => {
+    expect(styles).toMatch(/\.transcript-frame:not\(\.transcript-frame-empty\):not\(\.transcript-frame-history-loading\)\s*\{[^}]*mask-image:\s*linear-gradient\(to bottom,/);
+    expect(styles).toMatch(/-webkit-mask-image:\s*linear-gradient\(to bottom,/);
+    expect(styles).not.toContain("var(--composer-fade-inset, 0px)");
+    expect(styles).toMatch(/\.transcript:not\(\.transcript-empty\):not\(\.transcript-history-loading\) \.transcript-content\s*\{[^}]*padding-bottom:\s*48px;/);
+    expect(appSource).not.toContain('composerFadeInset(transcriptBottom, composerTop)');
   });
 
   it("lets nested CodeMirror panes hand wheel scrolling back to the transcript", () => {
@@ -182,8 +246,33 @@ describe("chat scroll integration contracts", () => {
     expect(appSource).toContain('aria-label="Scroll to bottom"');
     expect(appSource).toContain("transcript.scrollTop = target");
     expect(appSource).toContain("setAutoScrollMode(true)");
-    expect(styles).toMatch(/\.scroll-to-bottom-anchor\s*\{[\s\S]*?bottom:\s*calc\(var\(--composer-fade-inset, 170px\) \+ 16px\)/);
+    expect(styles).toMatch(/\.composer-surface-slot > \.scroll-to-bottom-anchor\s*\{[\s\S]*?top:\s*-50px;/);
+    expect(styles).toMatch(/\.chat-pane > \.composer-dock\s*\{[^}]*grid-row:\s*2;/);
+    expect(appSource).toContain('className="composer-dock"');
+    expect(appSource).not.toContain('transcriptForMask.style.setProperty');
   });
 
 
+});
+
+
+describe("read-only conversation scroll wiring", () => {
+  const preview = appSource.slice(appSource.indexOf("function SavedConversationPreview("), appSource.indexOf("type TranscriptViewProps"));
+  it("shares the edit-mode viewport storage and restore path without using the live controller", () => {
+    expect(preview).toContain("readSessionViewport(window.sessionStorage, directory, path)");
+    expect(preview).toContain("persistSessionViewport(window.sessionStorage,");
+    expect(preview).toContain("captureTranscriptViewportAnchor(transcript)");
+    expect(preview).toContain("restoreViewport={restoreViewport}");
+    expect(preview).toContain("onRestoreScroll={finishPreviewRestore}");
+    expect(preview).toContain("onScroll={handlePreviewScroll}");
+    expect(preview).toContain("savePreviewViewport(transcript)");
+    expect(preview).not.toContain("scheduleScrollToBottom");
+    expect(preview).not.toContain("setAutoScrollMode");
+  });
+  it("defaults unread histories to the bottom and renders a reader-local bottom button", () => {
+    expect(preview).toMatch(/scrollTop:\s*0,\s*atBottom:\s*true/);
+    expect(preview).toContain("shouldShowScrollToBottomButton(chatDistanceFromBottom(transcript))");
+    expect(preview).toContain("onClick={jumpPreviewToBottom}");
+    expect(styles).toMatch(/\.saved-conversation-transcript > \.scroll-to-bottom-anchor\s*\{[^}]*bottom:\s*16px;/);
+  });
 });

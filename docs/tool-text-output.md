@@ -60,3 +60,7 @@ Historical `write` rendering follows `docs/tool-diffs.md`: if the old file state
 
 For compact Read summaries, prefer Pi's structured `toolResult.details.truncation.outputLines` when Pi itself truncated the output. User-specified `limit` reads may not populate that metadata, so the textual `Use offset=N to continue` footer remains a compatibility fallback. Only fall back to counting visible output lines when neither source is available. Structured tool-result details must survive both live events and restored session history.
 
+
+## Tool descriptions
+
+See [Human-readable tool descriptions](tool-descriptions.md) for the bundled extension, streaming, fallback and preference contract.

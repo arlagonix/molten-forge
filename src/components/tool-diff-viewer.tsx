@@ -171,7 +171,7 @@ function CodeMirrorDiffEditor({ rows, language }: { rows: DisplayRow[]; language
           maxWidth: "100%",
           backgroundColor: "transparent",
           color: "var(--code-fg)",
-          fontSize: "0.8125rem",
+          fontSize: "0.875rem",
         },
         "&.cm-focused": { outline: "none" },
         ".cm-scroller": {

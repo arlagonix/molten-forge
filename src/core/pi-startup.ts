@@ -57,3 +57,30 @@ export function piStartupSections(commands: CommandInfo[]): PiStartupSection[] {
     ...(extensions.length > 0 ? [{ title: "Extensions" as const, items: extensions }] : []),
   ];
 }
+
+export type PiRelease = { version: string; note?: string };
+export const PI_RELEASE_STATUS_KEY = "molten-forge.pi-release";
+
+export function parsePiReleaseStatus(text: unknown): PiRelease | null {
+  if (typeof text !== "string") return null;
+  try {
+    const data = JSON.parse(text);
+    if (!data || typeof data.version !== "string" || !parsePiVersion(data.version)) return null;
+    return { version: data.version.trim(), ...(typeof data.note === "string" && data.note.trim() ? { note: data.note.trim() } : {}) };
+  } catch { return null; }
+}
+
+function parsePiVersion(value: string | null | undefined) {
+  const match = value?.trim().match(/^(?:pi\s+)?v?(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/i);
+  return match ? { numbers: match.slice(1, 4).map(Number), prerelease: Boolean(match[4]) } : null;
+}
+
+/** Announce only a known newer stable release, not a downgrade or unknown version. */
+export function piUpdateAvailable(installed: string | null | undefined, release: PiRelease | null | undefined): PiRelease | null {
+  const current = parsePiVersion(installed), latest = parsePiVersion(release?.version);
+  if (!release || !current || !latest || latest.prerelease) return null;
+  for (let i = 0; i < 3; i++) {
+    if (latest.numbers[i] !== current.numbers[i]) return latest.numbers[i] > current.numbers[i] ? release : null;
+  }
+  return current.prerelease ? release : null;
+}

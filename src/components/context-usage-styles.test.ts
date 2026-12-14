@@ -31,7 +31,8 @@ describe("context usage visual contracts", () => {
   it("uses opaque context popovers without backdrop blur in both themes", () => {
     expect(styles).toMatch(/\.context-popover\.context-popover-portal\s*\{[^}]*background:\s*var\(--app-glass-card\);/);
     expect(styles).toMatch(/html\[data-theme="light"\] \.context-popover\.context-popover-portal\s*\{[^}]*background:\s*var\(--app-glass-card\);/);
-    expect(styles).not.toMatch(/(?:-webkit-)?backdrop-filter\s*:/);
+    const blurRules = [...styles.matchAll(/([^{}]+)\{([^{}]*?backdrop-filter\s*:[^{}]*)\}/g)];
+    for (const [, selectors] of blurRules) expect(selectors).not.toMatch(/context-popover/);
   });
 
   it("mirrors header telemetry colors onto usage values in the popover", () => {

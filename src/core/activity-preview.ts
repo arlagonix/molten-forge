@@ -24,6 +24,16 @@ export function firstActivityPreviewLine(content: string, options?: ActivityPrev
   return "";
 }
 
+export function leadingActivityPreview(
+  content: string,
+  options?: ActivityPreviewOptions,
+  maxChars = ACTIVITY_PREVIEW_MAX_CHARS,
+) {
+  if (maxChars <= 0) return "";
+  const flat = cleanActivityPreviewLine(content, options);
+  return flat.length > maxChars ? `${flat.slice(0, maxChars - 1)}…` : flat;
+}
+
 export function lastActivityPreviewLine(content: string, options?: ActivityPreviewOptions) {
   const lines = content.split("\n");
   for (let index = lines.length - 1; index >= 0; index -= 1) {

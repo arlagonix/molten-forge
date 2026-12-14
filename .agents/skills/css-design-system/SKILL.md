@@ -11,7 +11,7 @@ The old Electron Molten Forge is the visual reference. Read the relevant `docs/`
 
 - Reuse existing variables/tokens for themeable surfaces where available.
 - Every new visible surface must be checked in both dark and light themes.
-- Preserve the established 16 px base font, 4 px default radius where applicable, 8 px internal runtime spacing, and 32 px turn spacing unless a feature contract says otherwise.
+- Preserve the established 16 px base font, 0 px border radius throughout, 8 px internal runtime spacing, and 32 px turn spacing unless a feature contract says otherwise.
 - Treat overflow as a first-class behavior: lists own their scroll boundary, wide tables scroll horizontally, CodeMirror scrolls internally, and popovers stay within the viewport.
 - Avoid focus/hover rules that change geometry and cause layout shift.
 - Do not duplicate large blocks of dark/light CSS when a variable can express the difference cleanly.

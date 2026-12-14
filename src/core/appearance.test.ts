@@ -5,7 +5,30 @@ import {
   THEME_STORAGE_KEY,
   DEFAULT_WALLPAPER_OVERLAY_PERCENT,
   readWallpaperOverlayPercent,
+  SURFACE_BLUR_STORAGE_KEY,
+  normalizeSurfaceBlur,
+  readSurfaceBlur,
+  writeSurfaceBlur,
   backgroundExtension,
+  backgroundMediaKind,
+  backgroundMediaBlob,
+  readBackgroundPlaybackSettings,
+  shouldPlayBackground,
+  BACKGROUND_PLAYBACK_SPEED_KEY,
+  BACKGROUND_PAUSE_INACTIVE_KEY,
+  BACKGROUND_AUDIO_ENABLED_KEY,
+  BACKGROUND_VOLUME_KEY,
+  BACKGROUND_FIT_KEY,
+  BACKGROUND_HORIZONTAL_ALIGNMENT_KEY,
+  BACKGROUND_VERTICAL_ALIGNMENT_KEY,
+  normalizeBackgroundHorizontalAlignment,
+  normalizeBackgroundVerticalAlignment,
+  backgroundPosition,
+  DEFAULT_BACKGROUND_PLAYBACK_SETTINGS,
+  normalizeBackgroundVolume,
+  normalizeBackgroundFit,
+  backgroundSizing,
+  writeBackgroundPlaybackSettings,
   backgroundImageAcceptValue,
   isSupportedBackgroundImage,
   normalizeThemePreference,
@@ -76,6 +99,20 @@ describe("appearance settings", () => {
     expect(readWallpaperOverlayPercent({ getItem: () => { throw new Error("No storage"); } })).toBe(10);
   });
 
+  it("defaults surface blur to off and restores valid pixel values", () => {
+    const storage = new MemoryStorage();
+    expect(readSurfaceBlur(storage)).toBe(0);
+    for (const [value, expected] of [[0, 0], [17, 17], [30, 30], [7.6, 8]] as const) {
+      writeSurfaceBlur(storage, value);
+      expect(storage.getItem(SURFACE_BLUR_STORAGE_KEY)).toBe(String(expected));
+      expect(readSurfaceBlur(storage)).toBe(expected);
+    }
+    for (const value of ["", "abc", "-1", "31", "Infinity", null, true]) {
+      expect(normalizeSurfaceBlur(value)).toBe(0);
+    }
+    expect(readSurfaceBlur({ getItem: () => { throw new Error("No storage"); } })).toBe(0);
+  });
+
   it("writes normalized appearance values", () => {
     const storage = new MemoryStorage();
     writeThemePreference(storage, "dark");
@@ -105,13 +142,13 @@ describe("background image selection", () => {
 
   it("rejects unsupported custom background files", () => {
     expect(isSupportedBackgroundImage({ name: "scene.svg", type: "image/svg+xml" })).toBe(false);
-    expect(isSupportedBackgroundImage({ name: "scene.gif", type: "image/gif" })).toBe(false);
+    expect(isSupportedBackgroundImage({ name: "scene.mov", type: "video/quicktime" })).toBe(false);
     expect(isSupportedBackgroundImage({ name: "notes.txt", type: "" })).toBe(false);
   });
 
   it("advertises every supported format in the picker", () => {
     const accept = backgroundImageAcceptValue();
-    for (const value of ["image/jpeg", "image/png", "image/webp", "image/avif", ".jpg", ".png", ".webp", ".avif"]) {
+    for (const value of ["image/jpeg", "image/png", "image/webp", "image/avif", ".jpg", ".png", ".webp", ".avif", "image/gif", "video/mp4", "video/webm", ".gif", ".mp4", ".webm"]) {
       expect(accept).toContain(value);
     }
   });
@@ -125,5 +162,86 @@ describe("background image selection", () => {
 
   it("returns no image when backgrounds are disabled", () => {
     expect(selectActiveBackgroundUrl(false, "dark", { dark: "custom" }, { light: "l", dark: "d" })).toBeNull();
+  });
+});
+
+
+describe("animated background playback", () => {
+  it("distinguishes GIF, video and static images, including missing or generic MIME types", () => {
+    expect(backgroundMediaKind({ name: "loop.GIF", type: "" })).toBe("gif");
+    expect(backgroundMediaKind({ name: "loop.mp4", type: "application/octet-stream" })).toBe("video");
+    expect(backgroundMediaKind({ name: "loop.webm", type: "video/webm" })).toBe("video");
+    expect(backgroundMediaKind({ name: "scene.png", type: "image/png" })).toBe("image");
+    expect(backgroundMediaKind({ name: "loop.mov", type: "video/quicktime" })).toBeNull();
+  });
+  it("normalizes blob types without reading the media contents into JavaScript", () => {
+    const blob = new Blob(["video"]);
+    const result = backgroundMediaBlob({ name: "loop.mp4", type: "" }, blob);
+    expect(result.type).toBe("video/mp4");
+    expect(result.size).toBe(blob.size);
+    expect(backgroundMediaBlob({ name: "loop.mp4", type: "video/mp4" }, result)).toBe(result);
+  });
+  it("restores playback preferences with safe defaults", () => {
+    const storage = new MemoryStorage();
+    expect(readBackgroundPlaybackSettings(storage)).toEqual(DEFAULT_BACKGROUND_PLAYBACK_SETTINGS);
+    storage.setItem(BACKGROUND_PLAYBACK_SPEED_KEY, "0.5");
+    storage.setItem(BACKGROUND_PAUSE_INACTIVE_KEY, "false");
+    expect(readBackgroundPlaybackSettings(storage)).toEqual({ ...DEFAULT_BACKGROUND_PLAYBACK_SETTINGS, speed: 0.5, pauseInactive: false });
+    storage.setItem(BACKGROUND_PLAYBACK_SPEED_KEY, "2");
+    expect(readBackgroundPlaybackSettings(storage).speed).toBe(2);
+    storage.setItem(BACKGROUND_PLAYBACK_SPEED_KEY, "100");
+    expect(readBackgroundPlaybackSettings(storage).speed).toBe(1);
+    expect(readBackgroundPlaybackSettings({ getItem: () => { throw Error("No storage"); } })).toEqual(DEFAULT_BACKGROUND_PLAYBACK_SETTINGS);
+  });
+  it("round-trips audio, volume and sizing independently of speed and pause", () => {
+    const storage = new MemoryStorage();
+    const preferences = { ...DEFAULT_BACKGROUND_PLAYBACK_SETTINGS, audioEnabled: true, volume: 37, fit: "contain" as const };
+    writeBackgroundPlaybackSettings(storage, preferences);
+    expect(readBackgroundPlaybackSettings(storage)).toEqual(preferences);
+    writeBackgroundPlaybackSettings(storage, { ...preferences, audioEnabled: false });
+    expect(readBackgroundPlaybackSettings(storage)).toEqual({ ...preferences, audioEnabled: false });
+    storage.setItem(BACKGROUND_AUDIO_ENABLED_KEY, "invalid");
+    storage.setItem(BACKGROUND_VOLUME_KEY, "NaN");
+    storage.setItem(BACKGROUND_FIT_KEY, "invalid");
+    expect(readBackgroundPlaybackSettings(storage)).toEqual(DEFAULT_BACKGROUND_PLAYBACK_SETTINGS);
+  });
+  it("normalizes volume and supports all three sizing modes", () => {
+    for (const invalid of [null, undefined, "", " ", "garbage", NaN, Infinity, -1, 101, true]) {
+      expect(normalizeBackgroundVolume(invalid)).toBe(DEFAULT_BACKGROUND_PLAYBACK_SETTINGS.volume);
+    }
+    expect(normalizeBackgroundVolume("0")).toBe(0);
+    expect(normalizeBackgroundVolume(100)).toBe(100);
+    expect(normalizeBackgroundVolume(45.6)).toBe(46);
+    for (const [fit, cssSize] of [["contain", "contain"], ["cover", "cover"], ["fill", "100% 100%"]] as const) {
+      expect(normalizeBackgroundFit(fit)).toBe(fit);
+      expect(backgroundSizing(fit)).toEqual({ objectFit: fit, backgroundSize: cssSize });
+    }
+    expect(normalizeBackgroundFit("invalid")).toBe("cover");
+  });
+  it("round-trips every alignment pair globally and preserves other playback preferences", () => {
+    const storage = new MemoryStorage();
+    for (const horizontalAlignment of ["left", "center", "right"] as const) {
+      for (const verticalAlignment of ["top", "center", "bottom"] as const) {
+        const preferences = { ...DEFAULT_BACKGROUND_PLAYBACK_SETTINGS, horizontalAlignment, verticalAlignment, fit: "contain" as const, audioEnabled: true, volume: 25 };
+        writeBackgroundPlaybackSettings(storage, preferences);
+        expect(readBackgroundPlaybackSettings(storage)).toEqual(preferences);
+        expect(backgroundPosition(horizontalAlignment, verticalAlignment)).toBe(`${horizontalAlignment} ${verticalAlignment}`);
+        expect(normalizeBackgroundHorizontalAlignment(horizontalAlignment)).toBe(horizontalAlignment);
+        expect(normalizeBackgroundVerticalAlignment(verticalAlignment)).toBe(verticalAlignment);
+      }
+    }
+    storage.setItem(BACKGROUND_HORIZONTAL_ALIGNMENT_KEY, "top");
+    storage.setItem(BACKGROUND_VERTICAL_ALIGNMENT_KEY, "right");
+    expect(readBackgroundPlaybackSettings(storage)).toMatchObject({ horizontalAlignment: "center", verticalAlignment: "center", fit: "contain", audioEnabled: true, volume: 25 });
+    for (const invalid of [null, undefined, "", 0, true, "invalid"]) {
+      expect(normalizeBackgroundHorizontalAlignment(invalid)).toBe("center");
+      expect(normalizeBackgroundVerticalAlignment(invalid)).toBe("center");
+    }
+  });
+  it("pauses when unfocused or hidden unless explicitly allowed", () => {
+    expect(shouldPlayBackground(true, true, true)).toBe(true);
+    expect(shouldPlayBackground(true, false, true)).toBe(false);
+    expect(shouldPlayBackground(true, true, false)).toBe(false);
+    expect(shouldPlayBackground(false, false, false)).toBe(true);
   });
 });

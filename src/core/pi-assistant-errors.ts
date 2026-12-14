@@ -64,7 +64,7 @@ export function isSupersededAssistantError(messages: unknown[], index: number): 
     const value = messages[candidateIndex];
     if (!value || typeof value !== "object" || Array.isArray(value)) continue;
     const role = (value as { role?: unknown }).role;
-    if (role === "user") return false;
+    if (role === "user" || role === "__moltenForgeAgentRun") return false;
     if (role === "assistant") return true;
   }
 

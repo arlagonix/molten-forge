@@ -1,12 +1,16 @@
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
-import { hoverMarqueeMetrics } from "../core/hover-marquee";
+import { hoverMarqueeMetrics, revealMarqueeDuration } from "../core/hover-marquee";
 
 type MarqueeStyle = CSSProperties & {
   "--hover-marquee-distance": string;
   "--hover-marquee-duration": string;
 };
 
-export function HoverMarqueeText({ text }: { text: string }) {
+export function HoverMarqueeText({ text, className = "", motion = "loop" }: {
+  text: string;
+  className?: string;
+  motion?: "loop" | "reveal";
+}) {
   const viewportRef = useRef<HTMLSpanElement>(null);
   const runnerRef = useRef<HTMLSpanElement>(null);
   const [distancePx, setDistancePx] = useState(0);
@@ -20,7 +24,10 @@ export function HoverMarqueeText({ text }: { text: string }) {
     const measure = () => {
       const metrics = hoverMarqueeMetrics(runner.scrollWidth, viewport.clientWidth);
       setDistancePx((current) => current === metrics.distancePx ? current : metrics.distancePx);
-      setDurationSeconds((current) => current === metrics.durationSeconds ? current : metrics.durationSeconds);
+      const seconds = motion === "reveal"
+        ? revealMarqueeDuration(metrics.distancePx)
+        : metrics.durationSeconds;
+      setDurationSeconds((current) => current === seconds ? current : seconds);
     };
 
     measure();
@@ -42,7 +49,7 @@ export function HoverMarqueeText({ text }: { text: string }) {
       observer?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [text]);
+  }, [motion, text]);
 
   const style: MarqueeStyle = {
     "--hover-marquee-distance": `${distancePx}px`,
@@ -50,7 +57,7 @@ export function HoverMarqueeText({ text }: { text: string }) {
   };
 
   return (
-    <span ref={viewportRef} className={`project-path-viewport ${distancePx > 0 ? "is-overflowing" : ""}`.trim()}>
+    <span ref={viewportRef} className={`project-path-viewport ${className} ${distancePx > 0 ? "is-overflowing" : ""}`.trim()}>
       <span className="project-path-static">{text}</span>
       <span ref={runnerRef} className="project-path-runner" aria-hidden="true" style={style}>{text}</span>
     </span>

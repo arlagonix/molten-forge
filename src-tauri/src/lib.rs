@@ -1,3 +1,6 @@
+mod tts;
+mod skill_preview;
+
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -74,6 +77,7 @@ struct PiProcess {
     stdin: Option<Arc<Mutex<ChildStdin>>>,
     cwd: String,
     approved: bool,
+    incognito: bool,
 }
 
 const PI_GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -92,6 +96,19 @@ fn materialize_molten_forge_diff_extension() -> Result<PathBuf, String> {
     if needs_write {
         fs::write(&path, MOLTEN_FORGE_DIFF_EXTENSION_SOURCE)
             .map_err(|error| format!("Failed to write Molten Forge diff extension {}: {error}", path.display()))?;
+    }
+    Ok(path)
+}
+
+const MOLTEN_FORGE_TOOL_DESCRIPTIONS_SOURCE: &str = include_str!("../../src/pi/molten-forge-tool-descriptions.js");
+
+fn materialize_molten_forge_tool_descriptions() -> Result<PathBuf, String> {
+    let dir = env::temp_dir().join("molten-forge-pi");
+    fs::create_dir_all(&dir).map_err(|error| format!("Failed to create extension directory: {error}"))?;
+    let path = dir.join(format!("molten-forge-tool-descriptions-{}.js", env!("CARGO_PKG_VERSION")));
+    if fs::read_to_string(&path).ok().as_deref() != Some(MOLTEN_FORGE_TOOL_DESCRIPTIONS_SOURCE) {
+        fs::write(&path, MOLTEN_FORGE_TOOL_DESCRIPTIONS_SOURCE)
+            .map_err(|error| format!("Failed to write tool descriptions extension: {error}"))?;
     }
     Ok(path)
 }
@@ -120,12 +137,14 @@ struct StartResult {
     cwd: String,
     approved: bool,
     pid: u32,
+    incognito: bool,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionInfo {
     path: String,
+    parent_session_path: Option<String>,
     id: String,
     name: Option<String>,
     first_message: Option<String>,
@@ -490,7 +509,12 @@ fn pick_folder(initial: Option<String>) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-fn list_sessions(cwd: String) -> Result<Vec<SessionInfo>, String> {
+async fn list_sessions(cwd: String) -> Result<Vec<SessionInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || list_sessions_in_project(&cwd))
+        .await.map_err(|error| format!("Session discovery failed: {error}"))?
+}
+
+fn list_sessions_in_project(cwd: &str) -> Result<Vec<SessionInfo>, String> {
     let cwd = cwd.trim();
     if cwd.is_empty() {
         return Ok(Vec::new());
@@ -521,6 +545,68 @@ fn list_sessions(cwd: String) -> Result<Vec<SessionInfo>, String> {
             .then_with(|| left.path.cmp(&right.path))
     });
     Ok(sessions)
+}
+
+/// Read the saved Pi branch without changing the active RPC runtime. Pi resumes
+/// a saved file at its last persisted entry; a transient in-memory leaf is not
+/// available for inactive sessions. Ignore only an unfinished trailing write.
+fn read_saved_session_entries(mut reader: impl BufRead, wanted_cwd: &str) -> Result<Value, String> {
+    let mut line = String::new();
+    reader.read_line(&mut line).map_err(|e| e.to_string())?;
+    let header: Value = serde_json::from_str(&line).map_err(|e| format!("Invalid Pi session header: {e}"))?;
+    if header.get("type").and_then(Value::as_str) != Some("session")
+        || !header.get("cwd").and_then(Value::as_str).is_some_and(|cwd| normalize_path_for_compare(Path::new(cwd)) == wanted_cwd) {
+        return Err("Session does not belong to this project".into());
+    }
+    let mut entries = Vec::new();
+    let mut leaf_id = None;
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).map_err(|e| e.to_string())? == 0 { break; }
+        if line.trim().is_empty() { continue; }
+        let entry: Value = match serde_json::from_str(&line) {
+            Ok(value) => value,
+            Err(_) if !line.ends_with('\n') => break,
+            Err(e) => return Err(format!("Invalid Pi session entry: {e}")),
+        };
+        if let Some(id) = entry.get("id").and_then(Value::as_str) {
+            leaf_id = Some(id.to_owned());
+            entries.push(entry);
+        }
+    }
+    Ok(json!({"entries": entries, "leafId": leaf_id}))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+async fn read_saved_session(path: String, cwd: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = pi_session_root()?.canonicalize().map_err(|e| e.to_string())?;
+        let target = Path::new(&path).canonicalize().map_err(|e| e.to_string())?;
+        if !target.starts_with(&root) || target.extension().and_then(|s| s.to_str()) != Some("jsonl") || !target.is_file() {
+            return Err("Not a Pi session file".into());
+        }
+        let file = File::open(target).map_err(|e| e.to_string())?;
+        read_saved_session_entries(BufReader::new(file), &normalize_path_for_compare(Path::new(&cwd)))
+    }).await.map_err(|e| e.to_string())?
+}
+
+// Restrict destructive operations to an actual session in the selected project.
+#[tauri::command(rename_all = "camelCase")]
+fn delete_session(path: String, cwd: String, active_session_path: Option<String>) -> Result<(), String> {
+    let root = pi_session_root()?.canonicalize().map_err(|e| e.to_string())?;
+    let target = Path::new(&path).canonicalize().map_err(|e| e.to_string())?;
+    if !target.starts_with(&root) || target.extension().and_then(|s| s.to_str()) != Some("jsonl") || !target.is_file() {
+        return Err("Not a Pi session file".into());
+    }
+    if let Some(active) = active_session_path {
+        if Path::new(&active).canonicalize().ok().as_ref() == Some(&target) {
+            return Err("Cannot delete the active Pi session".into());
+        }
+    }
+    if read_session_info(&target, &normalize_path_for_compare(Path::new(&cwd))).is_none() {
+        return Err("Session does not belong to this project".into());
+    }
+    fs::remove_file(target).map_err(|e| format!("Could not delete Pi session: {e}"))
 }
 
 // List all directories referenced in Pi's persisted session headers. No running
@@ -599,24 +685,7 @@ struct PiResources {
 }
 
 fn skill_frontmatter(path: &Path) -> (String, String) {
-    let text = File::open(path).and_then(|file| {
-        let mut buffer = String::new();
-        file.take(16 * 1024).read_to_string(&mut buffer)?;
-        Ok(buffer)
-    }).unwrap_or_default();
-    let mut name = String::new();
-    let mut description = String::new();
-    if !text.starts_with("---") { return (name, description); }
-    for line in text.lines().skip(1) {
-        if line.trim() == "---" { break; }
-        if let Some(value) = line.strip_prefix("name:") {
-            name = value.trim().trim_matches(&['"', '\''][..]).to_string();
-        }
-        if let Some(value) = line.strip_prefix("description:") {
-            description = value.trim().trim_matches(&['"', '\''][..]).to_string();
-        }
-    }
-    (name, description)
+    skill_preview::read_frontmatter(path)
 }
 
 fn add_pi_resource(resources: &mut Vec<PiResourceInfo>, seen: &mut std::collections::HashSet<String>, path: &Path, scope: &str, kind: &str) {
@@ -774,6 +843,19 @@ fn read_pi_skill(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn read_pi_skill_tree(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || skill_preview::folder_tree(Path::new(path.trim())))
+        .await.map_err(|err| format!("Could not read skill folder: {err}"))?
+}
+
+#[tauri::command]
+fn open_pi_folder() -> Result<(), String> {
+    let home = env::var_os("USERPROFILE").or_else(|| env::var_os("HOME"))
+        .map(PathBuf::from).ok_or("Home directory unavailable")?;
+    open_project_in_explorer(home.join(".pi").to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 fn open_pi_resource_root(kind: String) -> Result<(), String> {
     if kind != "skills" { return Err("Unsupported resource root".into()); }
     let home = env::var_os("USERPROFILE").or_else(|| env::var_os("HOME"))
@@ -908,6 +990,7 @@ fn get_pi_runtime_status(state: State<'_, PiState>) -> Result<Option<StartResult
             cwd: process.cwd.clone(),
             approved: process.approved,
             pid: process.child.id(),
+            incognito: process.incognito,
         })),
         Ok(Some(_)) | Err(_) => {
             *guard = None;
@@ -923,7 +1006,10 @@ fn start_pi(
     cwd: String,
     approve_project: bool,
     use_diff_extension: Option<bool>,
+    use_tool_descriptions: Option<bool>,
+    incognito: Option<bool>,
 ) -> Result<StartResult, String> {
+    let incognito = incognito.unwrap_or(false);
     let cwd_path = PathBuf::from(cwd.trim());
     if !cwd_path.is_dir() {
         return Err(format!("Working directory does not exist: {}", cwd_path.display()));
@@ -935,11 +1021,12 @@ fn start_pi(
             Ok(None) => {
                 let requested = normalize_path_for_compare(&cwd_path);
                 let running = normalize_path_for_compare(Path::new(&process.cwd));
-                if requested == running {
+                if requested == running && incognito == process.incognito {
                     return Ok(StartResult {
                         cwd: process.cwd.clone(),
                         approved: process.approved,
                         pid: process.child.id(),
+                        incognito: process.incognito,
                     });
                 }
                 return Err(format!(
@@ -959,6 +1046,14 @@ fn start_pi(
         None
     };
     let mut command = pi_rpc_command(approve_project, diff_extension_path.as_deref());
+    if use_tool_descriptions.unwrap_or(false) {
+        // Optional metadata must not prevent the agent from starting.
+        match materialize_molten_forge_tool_descriptions() {
+            Ok(path) => { command.arg("-e").arg(path); }
+            Err(error) => eprintln!("Optional Molten Forge tool descriptions unavailable: {error}"),
+        }
+    }
+    if incognito { command.arg("--no-session"); }
     command
         .current_dir(&cwd_path)
         .stdin(Stdio::piped())
@@ -982,6 +1077,7 @@ fn start_pi(
         stdin: Some(Arc::new(Mutex::new(stdin))),
         cwd: cwd_path.to_string_lossy().to_string(),
         approved: approve_project,
+        incognito,
     });
     drop(guard);
 
@@ -991,7 +1087,24 @@ fn start_pi(
         cwd: cwd_path.to_string_lossy().to_string(),
         approved: approve_project,
         pid,
+        incognito,
     })
+}
+
+fn incognito_rpc_allowed(record: &Value) -> bool {
+    if matches!(record.get("type").and_then(Value::as_str),
+        Some("switch_session" | "new_session" | "fork" | "clone" | "export_html" | "set_session_name")) {
+        return false;
+    }
+    // These are explicit session commands, not a sandbox for arbitrary tools or extensions.
+    if matches!(record.get("type").and_then(Value::as_str), Some("prompt" | "steer" | "follow_up")) {
+        let text = record.get("message").and_then(Value::as_str).unwrap_or("");
+        let command = text.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+        if matches!(command.as_str(), "/fork" | "/clone" | "/resume" | "/export" | "/name" | "/mf-fork-at" | "/mf-tree-at") {
+            return false;
+        }
+    }
+    true
 }
 
 #[tauri::command]
@@ -1004,6 +1117,9 @@ fn send_rpc(state: State<'_, PiState>, record: String) -> Result<(), String> {
 
     let guard = state.0.lock().map_err(|_| "Pi state lock poisoned".to_string())?;
     let process = guard.as_ref().ok_or("Pi is not running")?;
+    if process.incognito && !incognito_rpc_allowed(&parsed) {
+        return Err("This session operation is unavailable in incognito mode.".into());
+    }
     let stdin = process.stdin.as_ref().ok_or("Pi stdin is closed")?;
     let mut stdin = stdin.lock().map_err(|_| "Pi stdin lock poisoned".to_string())?;
 
@@ -1199,6 +1315,7 @@ fn read_session_info(path: &Path, wanted_cwd: &str) -> Option<SessionInfo> {
 
     Some(SessionInfo {
         path: path.to_string_lossy().to_string(),
+        parent_session_path: header.get("parentSession").and_then(Value::as_str).map(ToOwned::to_owned),
         id: header.get("id").and_then(Value::as_str).unwrap_or_default().to_string(),
         name,
         first_message,
@@ -1391,6 +1508,25 @@ fn terminate_child(child: &mut Child) {
     let _ = child.wait();
 }
 
+// Use the user's configured Windows sound scheme, rather than bundling media
+// files or relying on background WebView audio autoplay policies.
+#[tauri::command]
+fn play_completion_sound() -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn MessageBeep(kind: u32) -> i32;
+        }
+        const MB_ICONASTERISK: u32 = 0x0000_0040;
+        unsafe { MessageBeep(MB_ICONASTERISK) != 0 }
+    }
+    #[cfg(not(windows))]
+    {
+        false // The frontend plays a short Web Audio tone on other platforms.
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
@@ -1412,9 +1548,13 @@ pub fn run() {
             check_pi,
             pick_folder,
             list_sessions,
+            read_saved_session,
+            delete_session,
             list_projects,
             list_pi_resources,
             read_pi_skill,
+            read_pi_skill_tree,
+            open_pi_folder,
             open_pi_resource_root,
             project_directory_exists,
             open_project_in_explorer,
@@ -1424,6 +1564,9 @@ pub fn run() {
             start_pi,
             send_rpc,
             stop_pi,
+            play_completion_sound,
+            tts::tts_catalog,
+            tts::tts_speech,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Molten Forge");
@@ -1512,6 +1655,12 @@ mod tests {
     }
 
     #[test]
+    fn materializes_the_bundled_tool_descriptions_extension() {
+        let path = materialize_molten_forge_tool_descriptions().expect("materialized description extension");
+        assert_eq!(fs::read_to_string(path).expect("read description extension"), MOLTEN_FORGE_TOOL_DESCRIPTIONS_SOURCE);
+    }
+
+    #[test]
     fn approximate_tokens_rounds_up_by_four_chars() {
         assert_eq!(approximate_tokens(0), 0);
         assert_eq!(approximate_tokens(1), 1);
@@ -1594,7 +1743,7 @@ mod tests {
 
         let content = format!(
             "{}\n{}\n{}\n{}\n",
-            json!({"type":"session","id":"session-1","cwd":cwd,"timestamp":"2026-09-24T00:00:00Z"}),
+            json!({"type":"session","id":"session-1","cwd":cwd,"timestamp":"2026-09-24T00:00:00Z","parentSession":"parent.jsonl"}),
             json!({"type":"session_info","name":"  My session  ","timestamp":"2026-09-24T00:00:00.500Z"}),
             json!({"type":"message","timestamp":"2026-09-24T00:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"First prompt"}]}}),
             json!({"type":"model_change","timestamp":"2026-09-24T00:10:00.000Z","provider":"openai","modelId":"gpt-test"}),
@@ -1604,6 +1753,7 @@ mod tests {
         let wanted = normalize_path_for_compare(&cwd);
         let info = read_session_info(&session_path, &wanted).expect("session should match cwd");
         assert_eq!(info.id, "session-1");
+        assert_eq!(info.parent_session_path.as_deref(), Some("parent.jsonl"));
         assert_eq!(info.name.as_deref(), Some("My session"));
         assert_eq!(info.first_message.as_deref(), Some("First prompt"));
         assert_eq!(info.activity_timestamp.as_deref(), Some("2026-09-24T00:00:01.000Z"));
@@ -1748,4 +1898,40 @@ mod tests {
         assert!(session_entry_counts_as_activity(&compact));
     }
 
+}
+
+#[cfg(test)]
+mod incognito_tests {
+    use super::*;
+    #[test]
+    fn private_runtime_rejects_saved_session_operations() {
+        for command in ["switch_session", "new_session", "fork", "clone", "export_html", "set_session_name"] {
+            assert!(!incognito_rpc_allowed(&json!({"type":command})));
+        }
+        assert!(!incognito_rpc_allowed(&json!({"type":"prompt", "message":"/mf-fork-at abc"})));
+        assert!(incognito_rpc_allowed(&json!({"type":"prompt", "message":"Explain how fork works"})));
+        assert!(incognito_rpc_allowed(&json!({"type":"get_state"})));
+        assert!(incognito_rpc_allowed(&json!({"type":"abort"})));
+    }
+}
+
+#[cfg(test)]
+mod saved_session_preview_tests {
+    use super::*;
+    use std::io::Cursor;
+    #[test]
+    fn reads_saved_branch_without_mixing_or_mutating_records() {
+        let cwd = normalize_path_for_compare(Path::new("workspace"));
+        let source = "{\"type\":\"session\",\"cwd\":\"workspace\"}\n{\"type\":\"message\",\"id\":\"a\",\"parentId\":null}\n{\"type\":\"message\",\"id\":\"b\",\"parentId\":\"a\"}\n{\"type\":\"message\",\"id\":\"c\",\"parentId\":\"a\"}\n{\"id\":";
+        let snapshot = read_saved_session_entries(Cursor::new(source), &cwd).unwrap();
+        assert_eq!(snapshot["leafId"], "c");
+        assert_eq!(snapshot["entries"].as_array().unwrap().len(), 3);
+        assert!(read_saved_session_entries(Cursor::new(source), "different-project").is_err());
+    }
+    #[test]
+    fn refuses_corrupt_complete_entries() {
+        let source = "{\"type\":\"session\",\"cwd\":\"workspace\"}\ninvalid\n";
+        let cwd = normalize_path_for_compare(Path::new("workspace"));
+        assert!(read_saved_session_entries(Cursor::new(source), &cwd).is_err());
+    }
 }

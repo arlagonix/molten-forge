@@ -3,9 +3,14 @@ import {
   BUILT_INS,
   COMMAND_SOURCE_ORDER,
   buildTranscriptTurns,
+  isUserShellItem,
+  directShellRequestId,
+  earlierSegmentRequestMetadata,
   finalAssistantMessage,
+  finalRequestMetadata,
   turnResponseDurationMs,
   validPiModelDurationMs,
+  preserveAgentRunStart,
   formatResponseDuration,
   withFinalAssistantDuration,
   commandSourceLabel,
@@ -491,6 +496,16 @@ describe("activity display state", () => {
   });
 });
 
+describe("whole-run retry timing", () => {
+  it("does not reset run start when Pi starts another attempt", () => {
+    expect(preserveAgentRunStart(null, 1000)).toBe(1000);
+    expect(preserveAgentRunStart(1000, 4200)).toBe(1000);
+    expect(preserveAgentRunStart(1000, 9200)).toBe(1000);
+    // A new run after settlement starts with a cleared ref.
+    expect(preserveAgentRunStart(null, 10000)).toBe(10000);
+  });
+});
+
 describe("one assistant metadata footer per logical turn", () => {
   it("selects only the last assistant prose and includes intervening tool time from Pi metadata", () => {
     const [turn] = buildTranscriptTurns([
@@ -635,5 +650,62 @@ describe("one assistant metadata footer per logical turn", () => {
       item("tool", "tool", "", { timestamp: 5000, completedAt: 12000 }),
     ]);
     expect(turnResponseDurationMs(missingToolDuration)).toBeUndefined();
+  });
+});
+
+
+describe("final request metadata without assistant prose", () => {
+  it("uses the final interrupted model message even when its text is empty", () => {
+    const item: TranscriptItem = { id: "aborted", kind: "assistant", text: "", state: "interrupted", model: "test-model", modelOutputTokens: 150, modelDurationMs: 3000, modelStopReason: "aborted" };
+    expect(finalRequestMetadata({ key: "turn", userItems: [], agentItems: [item] })).toBe(item);
+  });
+  it("uses real tool-only request metadata rather than earlier prose", () => {
+    const prior: TranscriptItem = { id: "prior", kind: "assistant", text: "Earlier" };
+    const tool: TranscriptItem = { id: "tool", kind: "tool", text: "", state: "interrupted", model: "test-model", modelOutputTokens: 80, modelDurationMs: 2000 };
+    const turn = { key: "turn", userItems: [], agentItems: [prior, tool] };
+    expect(finalRequestMetadata(turn)).toBe(tool);
+    expect(finalRequestMetadata({ ...turn, agentItems: [prior, tool, { id: "final", kind: "assistant", text: "Done" }] })?.id).toBe("final");
+  });
+  it("does not invent metadata for a tool without Pi request fields", () => {
+    expect(finalRequestMetadata({ key: "turn", userItems: [], agentItems: [{ id: "tool", kind: "tool", text: "", state: "interrupted" }] })).toBeUndefined();
+  });
+});
+
+
+it("estimates a collapsed extension event like any ordinary tool row", () => {
+  expect(estimateTranscriptItemHeight({ id: "event", kind: "system", extensionMessage: true, text: "x".repeat(100000), extensionDetails: { result: "large" } })).toBe(42);
+});
+
+
+describe("direct Shell and earlier Steer segments", () => {
+  const shell = (id: string, state: TranscriptItem["state"] = "done") => item(id, "tool", "", { title: "shell", runtimeRole: "user-shell", runId: null, state, toolInput: "npm run check" });
+  it("keeps adjacent manual commands independent before and after an agent run", () => {
+    const a = shell("one"), b = shell("two", "running");
+    const modelTool = item("tool", "tool", "", { title: "bash", runId: "run" });
+    const turns = buildTranscriptTurns([item("u", "user"), modelTool, item("answer", "assistant", "Answer", { runId: "run" }), a, b]);
+    expect(turns.map(turn => turn.agentItems.map(i => i.id))).toEqual([["tool", "answer"], ["one"], ["two"]]);
+    expect(turns.slice(1).every(turn => turn.independentEvent && turn.runId === null)).toBe(true);
+    expect(groupTranscriptItems([a, b])).toEqual([{ kind: "single", item: a }, { kind: "single", item: b }]);
+    expect(finalRequestMetadata(turns[2])).toBeUndefined();
+    expect(turnResponseDurationMs(turns[2])).toBeUndefined();
+    expect(isUserShellItem(modelTool)).toBe(false);
+    expect(interruptRunningRuntimeItems([b])[0]).toBe(b);
+  });
+  it("associates id-less shell output with only the one outstanding command and rejects stale IDs", () => {
+    const pending = new Map([["current", "npm run check"]]);
+    expect(directShellRequestId(undefined, pending)).toBe("current");
+    expect(directShellRequestId("current", pending)).toBe("current");
+    expect(directShellRequestId("old", pending)).toBeUndefined();
+    expect(directShellRequestId(undefined, new Map())).toBeUndefined();
+    pending.set("second", "other");
+    expect(directShellRequestId(undefined, pending)).toBeUndefined();
+  });
+  it("retains the last real request's metrics before a steer without inventing a new run", () => {
+    const request = item("tool", "tool", "", { title: "bash", runId: "run", model: "test-model", modelOutputTokens: 50, modelDurationMs: 500, modelStopReason: "toolUse" });
+    const turns = buildTranscriptTurns([item("u", "user"), request, item("steer", "user"), item("reply", "assistant", "Done", { runId: "run", durationMs: 1200 })]);
+    expect(earlierSegmentRequestMetadata(turns[0])).toBe(request);
+    expect(earlierSegmentRequestMetadata(buildTranscriptTurns([shell("command")])[0])).toBeUndefined();
+    expect(earlierSegmentRequestMetadata(buildTranscriptTurns([item("u", "user"), item("a", "assistant")])[0])).toBeUndefined();
+    expect(turns[1].runId).toBe(turns[0].runId);
   });
 });

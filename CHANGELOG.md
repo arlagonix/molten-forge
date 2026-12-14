@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0 — Speech, conversation navigation and interface customization
+
+Added optional text to speech, conversation search and branching, incognito sessions, inline extension prompts, animated wallpapers, typography and surface blur controls, Mermaid previews, and inference throughput statistics. Improved activity streaming, scrolling, thinking preferences and window controls. Direct Shell commands are standalone, earlier Steer segments retain request metadata, and Skills supports multiline YAML descriptions and bounded folder previews. Native Windows taskbar progress and background completion attention indicate active and completed work.
+
+See [2.2.0 release notes](docs/releases/v2.2.0.md) for user-facing features, changes, fixes and upgrade notes.
+
 ## 2.1.1 — Completed activity and timing improvements (2026-11-04)
 
 Added the `Worked for …` disclosure for completed Pi runs, reduced repeated assistant metadata, improved timing in reopened sessions, and fixed error/Thinking-only grouping, resize markers, and tool chevrons.

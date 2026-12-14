@@ -13,28 +13,24 @@ function cssRule(selector: string) {
 }
 
 describe("sticky code header regression contract", () => {
-  it("uses the old Molten Forge transform-free TanStack position mode", () => {
-    expect(appSource).toMatch(/directDomUpdates:\s*true/);
-    expect(appSource).toMatch(/directDomUpdatesMode:\s*["']position["']/);
-    expect(appSource).toMatch(/virtualizer\.containerRef\(element\)/);
-  });
-
-  it("lets TanStack own the virtual list size through containerRef", () => {
-    const list = appSource.match(/ref=\{setListElement\}[\s\S]{0,160}className=["']virtual-transcript-list["']/)?.[0] ?? "";
-    expect(list).not.toContain("getTotalSize");
-    expect(list).not.toMatch(/style=\{\{[^}]*height/);
+  it("virtualizes unmounted space without positioning mounted rows", () => {
+    expect(appSource).toContain("transcriptFlowSpacing(virtualItems, scrollMargin, virtualizer.getTotalSize())");
+    expect(appSource).toMatch(/marginTop:\s*renderAllTurns[\s\S]{0,120}flowSpacing\.before\[visibleIndex\]/);
+    expect(appSource).toContain('ref={virtualizer.measureElement}');
+    expect(appSource).not.toMatch(/directDomUpdates:\s*true/);
   });
 
   it("does not position virtual transcript rows with React transforms", () => {
     const row = appSource.match(/className=["']virtual-transcript-row["'][\s\S]{0,180}/)?.[0] ?? "";
     expect(row).not.toContain("translateY");
     expect(row).not.toContain("translate3d");
-    expect(row).not.toMatch(/style=\{\{[^}]*\btop\s*:/);
+    expect(row).not.toMatch(/\btop\s*:/);
   });
 
-  it("lets the virtualizer own the row main-axis position", () => {
+  it("lets DOM flow place mounted rows without overlap", () => {
     const rule = cssRule(".virtual-transcript-row");
-    expect(rule).toContain("position: absolute;");
+    expect(rule).toContain("display: flow-root;");
+    expect(rule).not.toMatch(/position\s*:\s*absolute/);
     expect(rule).not.toMatch(/\btop\s*:/);
     expect(rule).not.toMatch(/\btransform\s*:/);
   });
@@ -83,6 +79,12 @@ describe("sticky code header regression contract", () => {
   it("uses the full viewport height minus a 16px inset above and below", () => {
     expect(cssRule(".code-fullscreen-backdrop")).toMatch(/padding:\s*16px;/);
     expect(cssRule(".code-fullscreen-surface")).toMatch(/height:\s*calc\(100dvh - 32px\);/);
+  });
+
+  it("tints the fullscreen surface and its nested CodeMirror viewport rather than making an opaque panel", () => {
+    expect(cssRule(".code-fullscreen-surface")).toContain("--app-workspace-tint");
+    expect(styles).toContain(".code-fullscreen-surface .chat-code-block-fullscreen .cm-gutters");
+    expect(styles).toMatch(/\.code-fullscreen-surface \.chat-code-block-fullscreen \.cm-gutters\s*\{\s*background:\s*transparent;/);
   });
 
   it("shows a pointer cursor for every code-toolbar action", () => {

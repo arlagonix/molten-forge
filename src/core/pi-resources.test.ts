@@ -11,6 +11,7 @@ describe("Pi commands and resource inventory", () => {
     const resources = mergePiCommands([{ name: "review", path: "C:/repo/.pi/skills/review/SKILL.md", scope: "Project", description: "", kind: "skill" }], commands, "skill");
     expect(resources).toHaveLength(1);
     expect(resources[0].runtimeCommand).toBe("/skill:review");
+    expect(resources[0].description).toBe("Review code");
   });
   it("includes Pi command resources that the directory inventory missed", () => {
     const resources = mergePiCommands([], commands, "extension");

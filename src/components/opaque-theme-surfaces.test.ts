@@ -17,13 +17,19 @@ describe("opaque dark/light theme surfaces", () => {
       expect(lightRoot).toMatch(new RegExp(`${name}:\\s*var\\(--[a-z-]+\\);`));
     }
   });
-  it("preserves distinct historical user-message tints instead of the generic card surface", () => {
+  it("keeps the dark user-message tint and uses a lighter distinct bubble in light mode", () => {
     expect(css).toMatch(/--app-glass-user-message:\s*rgba\(52,\s*55,\s*59,\s*\.64\);/);
-    expect(lightRoot).toMatch(/--app-glass-user-message:\s*oklch\(from var\(--primary\) l c h \/ \.90\);/);
+    expect(lightRoot).toMatch(/--app-glass-user-message:\s*oklch\(0\.89 0\.009 95 \/ \.90\);/);
+    expect(css).toMatch(/html\[data-theme="light"\] \.user-bubble\s*\{[^}]*color:\s*var\(--foreground\);/);
     expect(css).toMatch(/\.user-bubble\s*\{[^}]*background:\s*var\(--app-glass-user-message\);/);
   });
-  it("does not blur backdrop surfaces while preserving startup-image blur", () => {
-    expect(css).not.toMatch(/(?:-webkit-)?backdrop-filter\s*:/);
+  it("limits backdrop blur to opt-in surfaces while preserving startup-image blur", () => {
+    const blurRules = [...css.matchAll(/([^{}]+)\{([^{}]*?backdrop-filter\s*:[^{}]*)\}/g)];
+    expect(blurRules.length).toBeGreaterThan(0);
+    for (const [, selectors, declarations] of blurRules) {
+      expect(selectors).toContain(".surface-blur-enabled");
+      expect(declarations).toContain("blur(var(--mf-surface-blur, 0px))");
+    }
     expect(css).toMatch(/\.app-loading-background\s*\{[^}]*filter:\s*blur\(18px\);/);
   });
   it("keeps settings and context cards on the shared foreground surface", () => {
@@ -62,6 +68,11 @@ describe("OpenCode-computed Monokai workspace palette", () => {
     expect(css).toMatch(/\.app-shell\.is-connected\.background-enabled:not\(\.background-disabled\)::after\s*\{/);
     expect(css).toMatch(/\.app-shell\.is-connected\.background-enabled:not\(\.background-disabled\)::after\s*\{[^}]*z-index:\s*5000;[^}]*opacity:\s*var\(--mf-wallpaper-overlay-opacity, 0\);/);
     expect(css).not.toContain("wallpaper-overlay-enabled");
+  });
+  it("uses one noninteractive animated wallpaper layer with the same opacity and stacking", () => {
+    expect(css).toMatch(/\.app-shell\.is-connected\.background-enabled:not\(\.background-disabled\)\.has-animated-wallpaper::after\s*\{\s*content:\s*none;/);
+    expect(css).toMatch(/\.animated-wallpaper\s*\{[^}]*z-index:\s*5000;[^}]*pointer-events:\s*none;[^}]*opacity:\s*var\(--mf-wallpaper-overlay-opacity, 0\);/);
+    expect(css).toMatch(/\.animated-wallpaper > video\s*\{[^}]*object-fit:\s*var\(--mf-wallpaper-object-fit, cover\);/);
   });
   it("reuses inset panel geometry, lifts the settings header, and clips card contents", () => {
     expect(css).toMatch(/\.chat-pane,\s*\.settings-main,\s*html\[data-theme="light"\] \.chat-pane\s*\{/);

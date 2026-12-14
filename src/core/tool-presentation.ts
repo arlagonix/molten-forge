@@ -1,3 +1,4 @@
+import { formatCompactTokens } from "./token-format";
 export type ToolRuntimeState = "running" | "done" | "error" | "interrupted" | undefined;
 
 type RecordLike = Record<string, unknown>;
@@ -168,30 +169,15 @@ export function terminalInputPreview(input: string, maxChars = 200) {
   return `${value.slice(0, maxChars)}…`;
 }
 
-/**
- * Pi tool updates may be cumulative snapshots or incremental chunks depending on
- * the tool/provider. Preserve prior visible output in both cases, and never let
- * an empty transport sentinel erase text already streamed.
- */
+/** Built-in Pi tools publish the latest accumulated output, not a delta.
+ * Replace the previous snapshot, including when Bash rotates its output tail.
+ * An empty placeholder must not erase output that already arrived. */
 export function mergeStreamingToolOutput(previous: string, incoming: string) {
-  if (!incoming) return previous;
-  if (!previous) return incoming;
-  if (incoming === previous || incoming.startsWith(previous)) return incoming;
-  if (previous.endsWith(incoming)) return previous;
-  return `${previous}${incoming}`;
+  return incoming || previous;
 }
 
 export function formatCompactTokenCount(value: number) {
-  const safe = Math.max(0, value);
-  if (safe >= 1_000_000) {
-    const scaled = safe / 1_000_000;
-    return `${scaled.toFixed(safe >= 10_000_000 ? 0 : 1)}M`;
-  }
-  if (safe >= 1_000) {
-    const scaled = safe / 1_000;
-    return `${scaled.toFixed(safe >= 100_000 ? 0 : 1)}k`;
-  }
-  return `${Math.round(safe)}`;
+  return formatCompactTokens(value);
 }
 
 export function compactionResultSummary(beforeValue: unknown, afterValue: unknown) {
