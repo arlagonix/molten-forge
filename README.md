@@ -4,7 +4,7 @@
 
 Molten Forge 2.x is a Tauri-based implementation of the original Molten Forge desktop application. It launches the Pi CLI in RPC mode and provides a graphical workspace for agent conversations, projects, session history, tool output, and model selection. **Pi is installed separately**; Molten Forge does not fork or bundle the agent.
 
-[2.2.0 release notes](docs/releases/v2.2.0.md) · [Changelog](CHANGELOG.md) · [Documentation](docs/README.md) · [GitHub releases](https://github.com/arlagonix/molten-forge/releases)
+[2.3.0 release notes](docs/releases/v2.3.0.md) · [Changelog](CHANGELOG.md) · [Documentation](docs/README.md) · [GitHub releases](https://github.com/arlagonix/molten-forge/releases)
 
 ## Features
 
@@ -14,8 +14,8 @@ Molten Forge 2.x is a Tauri-based implementation of the original Molten Forge de
 - **Model controls:** searchable model picker, thinking controls, context, token usage, session cost, and inference throughput telemetry.
 - **Rich transcripts:** Markdown, math and Mermaid diagrams, syntax-highlighted read-only CodeMirror, tool input/output, downloads, and fullscreen code views.
 - **Attachments:** image/file picker, clipboard paste, drag and drop, and managed local file storage.
-- **Appearance:** system/light/dark themes, per-font size and letter spacing, UI scale, chat width, static/animated wallpapers, and optional surface blur.
-- **Interactive extensions:** inline Pi questions, multiline input and optional native tool descriptions.
+- **Appearance:** System, Light, Dark, ChatGPT Light and ChatGPT Dark theme options, per-font size and letter spacing, UI scale, chat width, static/animated wallpapers, and optional surface blur.
+- **Interactive extensions:** inline Pi questions, multiline input and optional native and extension tool descriptions.
 - **Optional text to speech:** system voices or configured speech APIs, manual and per-chat automatic playback, voice selection and independent audio volume.
 - **Desktop integration:** frameless window chrome, external links, folder actions, and optional response-completion notifications.
 

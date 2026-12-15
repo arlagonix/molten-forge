@@ -22,6 +22,7 @@ HTML = '''<!doctype html><html data-theme="dark"><head><meta name="viewport" con
 <div id="last" style="height:55px">Last message</div></div></section></div>
 <div class="composer-dock"><footer class="composer-wrap"><div class="composer-surface-slot">
 <form class="composer"><textarea rows="1" placeholder="Message Pi or type /command…"></textarea>
+<textarea class="composer-measure" rows="1" readonly tabindex="-1" aria-hidden="true" inert></textarea>
 <div class="composer-actions"><div class="composer-left-actions">Steer</div><div class="composer-right-actions">Send</div></div>
 </form></div></footer></div></section></div></div></body></html>'''
 
@@ -37,7 +38,7 @@ def compile_scroll_helper():
         return [(Path(tmp) / name).read_text(encoding="utf-8") for name in ("chat-autoscroll.js", "message-queue.js")]
 
 
-def check_case(page, theme, width, compiled_helper):
+def check_case(page, theme, width, compiled_helper, blur=False):
     page.set_viewport_size({"width": width, "height": 720})
     page.set_content(HTML)
     page.evaluate('''async codes => {
@@ -51,8 +52,15 @@ def check_case(page, theme, width, compiled_helper):
     }''', compiled_helper)
     page.add_style_tag(content=CSS)
     page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+    page.evaluate("""blur => {
+      document.documentElement.dataset.appFont = 'mono';
+      const shell = document.querySelector('.app-shell');
+      shell.classList.toggle('surface-blur-enabled', blur);
+      shell.style.setProperty('--mf-surface-blur', blur ? '10px' : '0px');
+    }""", blur)
     page.evaluate('''() => {
         const textarea = document.querySelector('textarea');
+        const measure = document.querySelector('.composer-measure');
         const transcript = document.querySelector('.transcript');
         window.metrics = () => ({
             top: transcript.scrollTop,
@@ -70,8 +78,13 @@ def check_case(page, theme, width, compiled_helper):
                     resize
                 );
                 if (target !== null) transcript.scrollTop = target;
-            });
+            }, measure);
         };
+        window.editorMutations = 0;
+        const observer = new MutationObserver(records => {
+            window.editorMutations += records.length;
+        });
+        observer.observe(textarea.parentElement, {childList: true});
         textarea.addEventListener("input", () => window.resizeDraft(textarea.value));
     }''')
     page.evaluate("document.querySelector('.transcript').scrollTop = document.querySelector('.transcript').scrollHeight")
@@ -91,11 +104,12 @@ def check_case(page, theme, width, compiled_helper):
     # Real input events, including deletion, must not call the scroll
     # controller or move the transcript when the editor's height is stable.
     # Cover explicit newlines, soft wraps, and the capped editor.
-    editor = page.locator('.composer textarea')
+    editor = page.locator('.composer textarea:not(.composer-measure)')
     for draft in ('first line\nsecond line', 'first\nsecond\nthird', 'long draft ' * 160):
         page.evaluate("draft => window.resizeDraft(draft)", draft)
         stable = page.evaluate('metrics()')
         editor.focus()
+        page.evaluate('window.editorMutations = 0')
         editor.press('Control+End')
         for key in ('a', 'b', 'c', 'Backspace', 'Backspace', 'Backspace'):
             editor.press(key)
@@ -103,6 +117,18 @@ def check_case(page, theme, width, compiled_helper):
             assert page.evaluate('metrics()') == stable, (theme, width, stable, page.evaluate('metrics()'))
         assert page.evaluate("document.activeElement === document.querySelector('.composer textarea')")
         assert editor.input_value() == draft
+        assert page.evaluate('window.editorMutations') == 0, 'Typing must not insert or remove measurement elements'
+
+    # Editing in the middle must not move the caret or blur the editor.
+    page.evaluate("window.resizeDraft('alpha omega')")
+    editor.focus()
+    editor.evaluate("el => el.setSelectionRange(6, 6)")
+    page.evaluate('window.editorMutations = 0')
+    editor.press('x')
+    assert editor.input_value() == 'alpha xomega'
+    assert editor.evaluate('el => el.selectionStart === 7 && el.selectionEnd === 7 && document.activeElement === el')
+    assert page.evaluate('window.editorMutations') == 0
+    assert page.locator('.composer-measure').evaluate('el => getComputedStyle(el).visibility === "hidden" && el.inert')
 
     # Find a genuinely soft-wrapped two-line draft and type without adding
     # another line. No explicit newlines are needed to reproduce the bug.
@@ -136,7 +162,7 @@ def check_case(page, theme, width, compiled_helper):
     after_reader = page.evaluate('metrics()')
     assert abs(after_reader['top'] - reader['top']) <= 1, (theme, width, reader, after_reader)
     assert after_reader['bottomGap'] >= 250, (theme, width, after_reader)
-    print(f"PASS theme={theme} width={width}: bottom retained through growth, reader anchor preserved")
+    print(f"PASS theme={theme} width={width} blur={blur}: bottom retained through growth, reader anchor preserved")
 
 
 def main():
@@ -147,7 +173,8 @@ def main():
         page = browser.new_page()
         for theme in ("dark", "light"):
             for width in (840, 1200):
-                check_case(page, theme, width, code)
+                for blur in (False, True):
+                    check_case(page, theme, width, code, blur)
         browser.close()
 
 

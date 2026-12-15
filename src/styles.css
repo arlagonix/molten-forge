@@ -27,6 +27,7 @@
 
 :root {
   --app-font-sans: "IBM Plex Sans", "Segoe UI", Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --app-font-system: -apple-system-body, ui-sans-serif, -apple-system, system-ui, "Segoe UI", Helvetica, "Apple Color Emoji", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol";
   --app-font-mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, monospace;
   --app-font-miracode: "Miracode", "JetBrains Mono", Consolas, monospace;
   /* Code follows the selected Miracode face; Sans/Mono retain JetBrains Mono. */
@@ -58,6 +59,7 @@
 
 * { box-sizing: border-box; }
 html[data-app-font="sans"] { --app-font-family: var(--app-font-sans); --app-letter-spacing: 0px; --app-chat-font-size: 16px; }
+html[data-app-font="system"] { --app-font-family: var(--app-font-system); --app-letter-spacing: 0px; --app-chat-font-size: 16px; }
 html[data-app-font="mono"] { --app-font-family: var(--app-font-mono); --app-letter-spacing: -0.5px; --app-chat-font-size: 15px; }
 html[data-app-font="miracode"] {
   --app-font-family: var(--app-font-miracode);
@@ -3023,6 +3025,25 @@ body.sidebar-width-resizing * {
   overflow-x: hidden;
   overflow-y: auto;
   padding: 8px 7px;
+}
+
+.settings-sidebar-group + .settings-sidebar-group {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--soft-border);
+}
+
+.settings-sidebar-group-label {
+  padding: 4px 10px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.settings-sidebar-row svg {
+  flex-shrink: 0;
 }
 
 .settings-sidebar-row,
@@ -7372,6 +7393,19 @@ html[data-theme="light"] .composer-model.model-switcher-trigger:is(:hover, .acti
   height: max(42px, calc(var(--app-chat-font-size) * 1.6 + 16px));
 }
 
+/* Reuse one inert measurement field; never insert/remove a textarea on input. */
+.composer-surface-slot .composer textarea.composer-measure {
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: auto;
+  max-height: none;
+  flex: none;
+  visibility: hidden;
+  pointer-events: none;
+  overflow-y: hidden;
+}
+
 /* Optional TTS module: reuse existing theme tokens, no change to chat layout when disabled. */
 .tts-actions, .tts-header-actions, .tts-controls { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .tts-header-actions:empty { display: none; }
@@ -7405,3 +7439,141 @@ html[data-theme="light"] .composer-model.model-switcher-trigger:is(:hover, .acti
 .transcript-turn-agent:hover .segment-request-metadata .message-metadata,
 .transcript-turn-agent:focus-within .segment-request-metadata .message-metadata { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .segment-request-metadata .message-metadata { opacity: 1; pointer-events: auto; } }
+
+/* ChatGPT light preset. Scoped to the explicit variant, not System/Light.
+   Palette only: use the shared typography, geometry, wallpaper and glass rules. */
+:root[data-theme="light"][data-theme-variant="chatgpt"] {
+  --background: #fdfdfd;
+  --foreground: #171717;
+  --card: #ffffff;
+  --muted: #f5f5f5;
+  --muted-foreground: #676767;
+  --primary: #2864c4;
+  --border: #e5e5e5;
+  --soft-border: #ededed;
+  --hover: #f2f2f2;
+  --selected: #ededed;
+  --selected-border: transparent;
+  --app-glass-user-message: #e7f3ff;
+  --app-glass-background: var(--background);
+  --app-glass-card: var(--card);
+  --app-glass-medium: var(--card);
+  --app-glass-strong: var(--background);
+  --app-glass-subtle: var(--muted);
+  --app-glass-tool: var(--muted);
+  --app-glass-message: var(--card);
+  --app-glass-table: var(--card);
+  --app-workspace-tint: var(--background);
+  --app-settings-tint: var(--background);
+  --app-chrome-tint: var(--background);
+  --app-background-overlay: rgb(253 253 253 / .42);
+  --app-background-vignette: rgb(253 253 253 / .22);
+  --mf-shell-frame-bg: var(--background);
+  --mf-shell-sidebar-bg: var(--background);
+  --mf-shell-edge: #d9d9d9;
+  --mf-surface-composer: #ffffff;
+  --mf-surface-composer-border: #e9e9e9;
+  --mf-surface-border: #e7e7e7;
+  --mf-surface-border-strong: #e1e1e1;
+  --pi-md-heading: #171717;
+  --pi-md-link: #245bb0;
+  --pi-md-code: #242424;
+  --pi-md-quote: #676767;
+  --pi-md-list-bullet: #171717;
+  --pi-thinking-text: #676767;
+  --pi-tool-title: #555555;
+  --pi-tool-output: #676767;
+  --runtime-label-color: #676767;
+  --code-bg: #f5f5f5;
+  --code-fg: #242424;
+  --code-editor-selection-background: #dbeafe;
+  color: var(--foreground);
+  background: var(--background);
+}
+/* Only color overrides for controls whose light-theme rules are not tokenized. */
+html[data-theme="light"][data-theme-variant="chatgpt"] .user-bubble { color: #15344d; }
+html[data-theme="light"][data-theme-variant="chatgpt"] button.primary.send-button {
+  background-color: var(--primary);
+  color: #fff;
+  border-color: transparent;
+}
+html[data-theme="light"][data-theme-variant="chatgpt"] button.primary.send-button:hover:not(:disabled) { background-color: #2055a9; }
+html[data-theme="light"][data-theme-variant="chatgpt"] button.primary.send-button:disabled { background-color: #e7e7e7; color: #8a8a8a; }
+html[data-theme="light"][data-theme-variant="chatgpt"] .markdown-body :is(h1,h2,h3,h4) { color: var(--foreground); }
+html[data-theme="light"][data-theme-variant="chatgpt"] .markdown-body a { color: var(--pi-md-link); }
+html[data-theme="light"][data-theme-variant="chatgpt"] .markdown-body :not(pre) > code { color: var(--pi-md-code); background-color: #f0f0f0; }
+
+/* ChatGPT Dark — neutral grayscale surfaces inspired by the published
+   OpenAI Apps SDK UI palette and ChatGPT web shell. Keep all existing
+   geometry, font and background controls shared with the default dark mode. */
+:root[data-theme="dark"][data-theme-variant="chatgpt"] {
+  --background: #212121;
+  --foreground: #ffffff;
+  --card: #303030;
+  --muted: #303030;
+  --muted-foreground: #b4b4b4;
+  --primary: #ffffff;
+  --border: #414141;
+  --soft-border: #414141;
+  --glass: var(--background);
+  --glass-strong: #181818;
+  --glass-card: var(--card);
+  --hover: #303030;
+  --selected: #414141;
+  --selected-border: transparent;
+  --mf-surface-shell: #181818;
+  --mf-surface-workspace: var(--background);
+  --mf-surface-composer: var(--card);
+  --mf-surface-composer-border: var(--border);
+  --mf-surface-border: var(--border);
+  --mf-surface-border-strong: #5d5d5d;
+  --app-glass-background: var(--background);
+  --app-glass-card: var(--card);
+  --app-glass-medium: var(--card);
+  --app-glass-strong: var(--background);
+  --app-glass-subtle: var(--muted);
+  --app-glass-tool: var(--muted);
+  --app-glass-message: var(--card);
+  --app-glass-table: var(--card);
+  --app-glass-user-message: #303030;
+  --app-skills-tint: rgb(48 48 48 / .12);
+  --app-background-overlay: rgb(33 33 33 / .48);
+  --app-background-vignette: rgb(33 33 33 / .30);
+  --app-chrome-tint: var(--mf-surface-shell);
+  --app-workspace-tint: var(--mf-surface-workspace);
+  --app-settings-tint: var(--app-workspace-tint);
+  --mf-shell-frame-bg: var(--mf-surface-shell);
+  --mf-shell-sidebar-bg: var(--mf-surface-shell);
+  --mf-shell-edge: var(--border);
+  --pi-text: var(--foreground);
+  --pi-muted: var(--muted-foreground);
+  --pi-md-heading: var(--foreground);
+  --pi-md-link: #66b5ff;
+  --pi-md-link-url: #cdcdcd;
+  --pi-md-code: #f5f5f5;
+  --pi-md-quote: #cdcdcd;
+  --pi-md-list-bullet: #cdcdcd;
+  --pi-thinking-text: var(--muted-foreground);
+  --pi-tool-title: #cdcdcd;
+  --pi-tool-output: var(--muted-foreground);
+  --runtime-label-color: var(--muted-foreground);
+  --code-bg: #181818;
+  --code-fg: #f5f5f5;
+  --code-editor-selection-background: #414141;
+  color: var(--foreground);
+  background: var(--background);
+}
+html[data-theme="dark"][data-theme-variant="chatgpt"] body { background-color: var(--background); color: var(--foreground); }
+html[data-theme="dark"][data-theme-variant="chatgpt"] .user-bubble { color: var(--foreground); border-color: var(--border); }
+html[data-theme="dark"][data-theme-variant="chatgpt"] button.primary {
+  background-color: var(--primary);
+  color: #0d0d0d;
+  border-color: transparent;
+}
+html[data-theme="dark"][data-theme-variant="chatgpt"] button.primary:hover:not(:disabled) { background-color: #e8e8e8; border-color: transparent; }
+html[data-theme="dark"][data-theme-variant="chatgpt"] button.primary:disabled { background-color: #414141; color: #b4b4b4; border-color: transparent; }
+html[data-theme="dark"][data-theme-variant="chatgpt"] .markdown-body :is(h1,h2,h3,h4) { color: var(--foreground); }
+html[data-theme="dark"][data-theme-variant="chatgpt"] .markdown-body a { color: var(--pi-md-link); }
+html[data-theme="dark"][data-theme-variant="chatgpt"] .markdown-body :not(pre) > code { color: var(--pi-md-code); background-color: #303030; }
+html[data-theme="dark"][data-theme-variant="chatgpt"] .settings-switch-row input:checked + .settings-switch { background-color: #ffffff; }
+html[data-theme="dark"][data-theme-variant="chatgpt"] .settings-switch-row input:checked + .settings-switch::after { background-color: #212121; }

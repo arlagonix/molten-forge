@@ -146,7 +146,7 @@ export function SpeechSettingsPanel() {
     <section className="settings-section">
       <h2>Text to speech</h2>
       <div className="settings-panel">
-        <Toggle label="Text to speech" description="Optional Molten Forge module. Read AI-generated responses aloud without changing Pi." checked={settings.enabled} onChange={enabled => speechModule.update({ enabled })}/>
+        <Toggle label="Text to speech" description="Optional module, off by default. Read AI-generated responses aloud without changing Pi." checked={settings.enabled} onChange={enabled => speechModule.update({ enabled })}/>
       </div>
     </section>
     {settings.enabled && <>

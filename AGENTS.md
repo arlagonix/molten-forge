@@ -57,7 +57,7 @@ The old Electron Molten Forge UI is the reference for established visual behavio
 Important established behavior includes:
 
 - dark glass/background treatment, preserving the opaque OpenCode overlay by default; optional global surface blur follows `docs/appearance.md`;
-- 16 px default UI font at 100% UI scale; chat defaults to 15 px in Mono and 16 px in Sans/Miracode, independently adjustable;
+- 16 px default UI font at 100% UI scale; chat defaults to 15 px in Mono and 16 px in Sans/Miracode/System, independently adjustable;
 - 0 px border radius across interface surfaces and controls (flat, square corners);
 - 160% line height for readable interface text, preserving code/editor line metrics;
 - 8 px spacing between blocks inside one logical turn;

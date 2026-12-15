@@ -1,4 +1,4 @@
-export type ThemePreference = "system" | "light" | "dark";
+export type ThemePreference = "system" | "light" | "dark" | "chatgpt" | "chatgpt-dark";
 export type ResolvedTheme = "light" | "dark";
 export type BackgroundTheme = ResolvedTheme;
 
@@ -157,7 +157,7 @@ export function shouldPlayBackground(pauseInactive: boolean, focused: boolean, v
 }
 
 export function isThemePreference(value: unknown): value is ThemePreference {
-  return value === "system" || value === "light" || value === "dark";
+  return value === "system" || value === "light" || value === "dark" || value === "chatgpt" || value === "chatgpt-dark";
 }
 
 export function normalizeThemePreference(value: unknown): ThemePreference {
@@ -169,6 +169,10 @@ export function resolveThemePreference(
   systemPrefersDark: boolean,
 ): ResolvedTheme {
   if (preference === "system") return systemPrefersDark ? "dark" : "light";
+  // ChatGPT palettes reuse the matching semantic/editor and wallpaper mode.
+  // Keep the existing stored "chatgpt" value for ChatGPT Light.
+  if (preference === "chatgpt") return "light";
+  if (preference === "chatgpt-dark") return "dark";
   return preference;
 }
 

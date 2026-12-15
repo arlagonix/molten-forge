@@ -51,6 +51,8 @@ describe("appearance settings", () => {
     expect(normalizeThemePreference("light")).toBe("light");
     expect(normalizeThemePreference("dark")).toBe("dark");
     expect(normalizeThemePreference("system")).toBe("system");
+    expect(normalizeThemePreference("chatgpt")).toBe("chatgpt");
+    expect(normalizeThemePreference("chatgpt-dark")).toBe("chatgpt-dark");
     expect(normalizeThemePreference("sepia")).toBe("system");
     expect(normalizeThemePreference(null)).toBe("system");
   });
@@ -60,6 +62,35 @@ describe("appearance settings", () => {
     expect(resolveThemePreference("system", false)).toBe("light");
     expect(resolveThemePreference("light", true)).toBe("light");
     expect(resolveThemePreference("dark", false)).toBe("dark");
+  });
+
+  it("persists ChatGPT independently of system appearance", () => {
+    const storage = new MemoryStorage();
+    writeThemePreference(storage, "chatgpt");
+    expect(readAppearanceSettings(storage).theme).toBe("chatgpt");
+    expect(resolveThemePreference("chatgpt", false)).toBe("light");
+    expect(resolveThemePreference("chatgpt", true)).toBe("light");
+    writeThemePreference(storage, "chatgpt-dark");
+    expect(readAppearanceSettings(storage).theme).toBe("chatgpt-dark");
+    expect(resolveThemePreference("chatgpt-dark", false)).toBe("dark");
+    expect(resolveThemePreference("chatgpt-dark", true)).toBe("dark");
+    writeThemePreference(storage, "dark");
+    expect(readAppearanceSettings(storage).theme).toBe("dark");
+  });
+
+  it("keeps background and blur settings independent of the selected theme", () => {
+    const storage = new MemoryStorage();
+    writeBackgroundImagesEnabled(storage, true);
+    writeSurfaceBlur(storage, 15);
+    for (const theme of ["system", "light", "dark", "chatgpt", "chatgpt-dark"] as const) {
+      writeThemePreference(storage, theme);
+      expect(readAppearanceSettings(storage).backgroundImagesEnabled).toBe(true);
+      expect(readSurfaceBlur(storage)).toBe(15);
+      expect(selectActiveBackgroundUrl(true, resolveThemePreference(theme, false), { light: "light-custom", dark: "dark-custom" }, { light: "light-default", dark: "dark-default" })).toBe(theme === "dark" || theme === "chatgpt-dark" ? "dark-custom" : "light-custom");
+    }
+    writeBackgroundImagesEnabled(storage, false);
+    expect(readAppearanceSettings(storage).backgroundImagesEnabled).toBe(false);
+    expect(readSurfaceBlur(storage)).toBe(15);
   });
 
   it("defaults background images to enabled", () => {

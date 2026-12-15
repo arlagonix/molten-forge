@@ -1,24 +1,40 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { SETTINGS_SECTIONS } from "./settings-view";
+import { SETTINGS_GROUPS } from "./settings-view";
 
 const source = fs.readFileSync(path.resolve("src/components/settings-view.tsx"), "utf8");
 const css = fs.readFileSync(path.resolve("src/styles.css"), "utf8");
 
 describe("settings workspace", () => {
-  it("has separate General, Skills, Tools, Extensions, System prompt, Models and Text to speech sections", () => {
-    expect(SETTINGS_SECTIONS).toEqual([
-      { id: "general", label: "General" },
-      { id: "skills", label: "Skills" },
-      { id: "tools", label: "Tools" },
-      { id: "extensions", label: "Extensions" },
-      { id: "system-prompt", label: "System prompt" },
-      { id: "models", label: "Models & providers" },
-      { id: "tts", label: "Text to speech" },
+  it("groups standard settings separately from optional modules", () => {
+    expect(SETTINGS_GROUPS).toEqual([
+      { label: "Settings", sections: [
+        { id: "general", label: "General" },
+        { id: "skills", label: "Skills" },
+        { id: "tools", label: "Tools" },
+        { id: "extensions", label: "Extensions" },
+        { id: "system-prompt", label: "System prompt" },
+        { id: "models", label: "Models & providers" },
+      ] },
+      { label: "Modules", sections: [
+        { id: "tool-descriptions", label: "Tool descriptions" },
+        { id: "tts", label: "Text to speech" },
+      ] },
     ]);
     expect(source).toContain('aria-label="Settings sections"');
-    expect(source).toContain("SETTINGS_SECTIONS.map");
+    expect(source).toContain("SETTINGS_GROUPS.map");
+    expect(source).toContain('role="group"');
+  });
+
+  it("moves the tool-description toggle out of General without changing its wiring", () => {
+    const general = source.slice(source.indexOf("function GeneralSettings("), source.indexOf("export function SettingsView("));
+    expect(general).not.toContain("Human-readable tool descriptions");
+    expect(source).toContain('activeSection === "tool-descriptions" ? <ToolDescriptionsSettings');
+    expect(source).toContain('checked={preferToolDescriptions} disabled={toolDescriptionsReloadDisabled} onChange={(event) => onPreferToolDescriptionsChange(event.target.checked)}');
+    expect(source).toContain('preferToolDescriptions={generalProps.preferToolDescriptions}');
+    expect(source).toContain('toolDescriptionsReloadDisabled={generalProps.toolDescriptionsReloadDisabled}');
+    expect(source).toContain('onPreferToolDescriptionsChange={generalProps.onPreferToolDescriptionsChange}');
   });
 
   it("uses the old split settings layout instead of a modal", () => {
@@ -31,10 +47,15 @@ describe("settings workspace", () => {
     expect(source).toContain('"--chat-width": `${contentWidth}px`');
   });
 
-  it("exposes the sans, mono, and Miracode font choices in General", () => {
+  it("offers both ChatGPT palettes after Light and Dark without removing System", () => {
+    expect(source).toMatch(/SettingsInlineSelect label="Theme"[^\n]+value: "system"[^\n]+value: "light"[^\n]+value: "dark"[^\n]+value: "chatgpt", label: "ChatGPT Light"[^\n]+value: "chatgpt-dark", label: "ChatGPT Dark"/);
+  });
+
+  it("exposes all four font choices in General", () => {
     expect(source).toContain('{ value: "sans", label: "Sans" }');
     expect(source).toContain('{ value: "mono", label: "Mono" }');
     expect(source).toContain('{ value: "miracode", label: "Miracode" }');
+    expect(source).toContain('{ value: "system", label: "System" }');
   });
 
   it("exposes the selected font's letter spacing with an accessible range control", () => {

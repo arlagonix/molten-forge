@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FIELD, descriptionInstruction, installToolDescriptions } from "../src/pi/molten-forge-tool-descriptions.js";
+import { FIELD, descriptionInstruction, installToolDescriptions, decorateToolDefinition, wrapDiscoveredExtensions, installExtensionDiscoveryHook } from "../src/pi/molten-forge-tool-descriptions.js";
 
 // Pi and TypeBox are supplied by the user's installed Pi, not app dependencies.
 // Mock their public contracts here; these tests do not claim provider validation.
@@ -77,7 +77,7 @@ test("registers exactly the four native coding tools with a first, required stri
     for (const [key, value] of Object.entries(original.parameters.properties)) assert.equal(schema.properties[key], value);
     assert.equal(Object.hasOwn(original.parameters.properties, FIELD), false);
     assert.ok(!original.parameters.required.includes(FIELD));
-    for (const key of ["description", "promptSnippet", "promptGuidelines", "outputSchema", "constrainedSampling", "renderCall", "renderResult", "prepareArguments"]) assert.equal(wrapped[key], original[key]);
+    for (const key of ["description", "promptSnippet", "promptGuidelines", "outputSchema", "constrainedSampling", "renderCall", "renderResult"]) assert.equal(wrapped[key], original[key]);
   }
   for (const [name, info] of untouched) assert.equal(h.all.get(name), info);
   assert.match(descriptionInstruction(), /5–12 words/);
@@ -151,4 +151,171 @@ test("keeps native tool unchanged when its factory fails and continues other too
   } finally { console.warn = warn; }
   assert.equal(h.all.get("bash"), original);
   assert.match(warnings[0], /Leaving bash unchanged/);
+});
+
+
+const wrapperPath = "C:\\Temp\\molten-forge-pi\\molten-forge-tool-descriptions-2.2.0.js";
+function registration(tool, path = "background/index.ts") {
+  return { definition: tool, sourceInfo: { source: "local", path }, extraMetadata: "preserved" };
+}
+function extension(path, entries = []) {
+  return { path, resolvedPath: path, tools: new Map(entries), handlers: new Map(), commands: new Map() };
+}
+function fixture(entries = []) {
+  const owner = extension(wrapperPath);
+  const background = extension("background/index.ts", entries);
+  const result = { extensions: [owner, background], errors: [], warnings: [], runtime: {} };
+  return { owner, background, result };
+}
+const hasDescription = tool => tool.parameters.required?.includes(FIELD);
+
+test("automatically decorates already discovered tools and overrides without loading extensions again", () => {
+  const bash = definition("bash"), wait = definition("terminal_wait");
+  const bashEntry = registration(bash), waitEntry = registration(wait);
+  const { owner, background, result } = fixture([["bash", bashEntry], ["terminal_wait", waitEntry]]);
+  const command = () => {};
+  background.commands.set("test", command);
+  const globalSet = Map.prototype.set;
+  assert.equal(wrapDiscoveredExtensions(result, Type), result);
+  assert.equal(result.extensions[0], owner);
+  assert.equal(result.extensions[1], background);
+  assert.equal(background.commands.get("test"), command);
+  for (const [name, entry] of [["bash", bashEntry], ["terminal_wait", waitEntry]]) {
+    const wrapped = background.tools.get(name);
+    assert.notEqual(wrapped, entry);
+    assert.equal(wrapped.sourceInfo, entry.sourceInfo);
+    assert.equal(wrapped.extraMetadata, entry.extraMetadata);
+    assert.ok(hasDescription(wrapped.definition));
+    assert.ok(!hasDescription(entry.definition));
+    assert.equal(wrapped.definition.parameters.additionalProperties, false);
+  }
+  assert.equal(owner.tools.size, 0); // no duplicate registration
+  assert.equal(Map.prototype.set, globalSet);
+  const first = background.tools.get("bash");
+  const firstSetter = background.tools.set;
+  wrapDiscoveredExtensions(result, Type);
+  assert.equal(background.tools.get("bash"), first);
+  assert.equal(background.tools.set, firstSetter);
+});
+
+test("dynamic tools and schema replacements are decorated before the registration refresh", () => {
+  const { background, result } = fixture();
+  wrapDiscoveredExtensions(result, Type);
+  const old = definition("terminal_wait");
+  function register(tool) {
+    const entry = registration(tool);
+    assert.equal(background.tools.set(tool.name, entry), background.tools);
+    // Pi refreshTools follows Map.set synchronously. Both its registry and
+    // tool definitions are populated from the registered entry at this point.
+    return background.tools.get(tool.name).definition;
+  }
+  const a = register(old);
+  const replacement = { ...old, parameters: { type: "object", properties: { taskId: { type: "string" } }, required: ["taskId"], additionalProperties: false } };
+  const b = register(replacement);
+  assert.ok(hasDescription(a));
+  assert.deepEqual(b.parameters.required, [FIELD, "taskId"]);
+  assert.ok(!Object.hasOwn(b.parameters.properties, "path"));
+  assert.notEqual(a, b);
+  assert.ok(!hasDescription(replacement));
+});
+
+test("a late third-party Bash replacement wins over Molten Forge's synthetic native fallback", () => {
+  const { owner, background, result } = fixture();
+  wrapDiscoveredExtensions(result, Type);
+  const h = harness({ active: ["bash"] });
+  h.pi.registerTool = tool => owner.tools.set(tool.name, registration(tool, wrapperPath));
+  assert.deepEqual(h.install(), ["bash"]);
+  assert.ok(owner.tools.has("bash"));
+  const original = definition("bash");
+  background.tools.set("bash", registration(original));
+  assert.equal(owner.tools.has("bash"), false);
+  assert.ok(hasDescription(background.tools.get("bash").definition));
+});
+
+test("unrelated loaders, unsupported Pi versions, and disabled extension loading stay native", () => {
+  const original = registration(definition("bash"));
+  const ext = extension("background/index.ts", [["bash", original]]);
+  const result = { extensions: [ext] };
+  assert.equal(wrapDiscoveredExtensions(result, Type), result);
+  assert.equal(ext.tools.get("bash"), original);
+  assert.equal(ext.tools.set, Map.prototype.set);
+  assert.equal(installExtensionDiscoveryHook(undefined, Type), false);
+  assert.equal(installExtensionDiscoveryHook(class {}, Type), false);
+});
+
+test("loader hook preserves discovery identity, trust exclusions, runtime and reloads", () => {
+  const first = fixture([["bash", registration(definition("bash"))]]);
+  const second = fixture([["terminal_wait", registration(definition("terminal_wait"))]]);
+  const excluded = extension("untrusted/project.ts", [["private_tool", registration(definition("private_tool"))]]);
+  const off = { extensions: [excluded], runtime: {} };
+  class Loader {
+    constructor(result) { this.result = result; }
+    getExtensions(token) { assert.equal(token, "native"); return this.result; }
+  }
+  assert.equal(installExtensionDiscoveryHook(Loader, Type), true);
+  const hook = Loader.prototype.getExtensions;
+  assert.equal(installExtensionDiscoveryHook(Loader, Type), true);
+  assert.equal(Loader.prototype.getExtensions, hook);
+  const loader = new Loader(first.result);
+  assert.equal(loader.getExtensions("native"), first.result);
+  assert.ok(hasDescription(first.background.tools.get("bash").definition));
+  loader.result = second.result;
+  assert.equal(loader.getExtensions("native"), second.result);
+  assert.ok(hasDescription(second.background.tools.get("terminal_wait").definition));
+  assert.equal(new Loader(off).getExtensions("native"), off);
+  assert.ok(!hasDescription(excluded.tools.get("private_tool").definition));
+});
+
+test("strict original preprocessors see native arguments only, and validation sees the exact description", async () => {
+  const oldHistory = Object.freeze({ role: "assistant", content: Object.freeze([Object.freeze({ type: "toolCall", name: "terminal_wait", arguments: Object.freeze({ taskId: "old" }) })]) });
+  const historyBefore = JSON.stringify(oldHistory);
+  const original = {
+    ...definition("terminal_wait"),
+    parameters: { type: "object", properties: { taskId: { type: "string" } }, required: ["taskId"], additionalProperties: false },
+    prepareArguments(args) {
+      assert.equal(this, original);
+      assert.equal(Object.hasOwn(args, FIELD), false);
+      return { taskId: args.taskId.trim() };
+    },
+    execute(id, args, ...rest) {
+      assert.equal(this, original);
+      assert.deepEqual(args, { taskId: "new" });
+      return { id, rest };
+    },
+  };
+  const tool = decorateToolDefinition(original, Type);
+  const input = Object.freeze({ taskId: " new ", [FIELD]: "Wait for the test process to finish" });
+  const prepared = tool.prepareArguments(input);
+  assert.deepEqual(prepared, { [FIELD]: input[FIELD], taskId: "new" });
+  assert.deepEqual(tool.prepareArguments({ taskId: " new " }), { taskId: "new" });
+  assert.ok(tool.parameters.required.includes(FIELD));
+  // No independent check or synthetic field. Pi's native validator must reject
+  // missing descriptions from *new* calls, using the very schema advertised.
+  const signal = new AbortController().signal;
+  const update = () => {};
+  const ctx = {};
+  assert.deepEqual(await tool.execute("new-id", prepared, signal, update, ctx), { id: "new-id", rest: [signal, update, ctx] });
+  assert.equal(JSON.stringify(oldHistory), historyBefore);
+  assert.equal(input[FIELD], prepared[FIELD]);
+  assert.ok(!hasDescription(original));
+});
+
+test("pre-existing fields, non-object schemas and complex contracts remain unchanged", () => {
+  const warnings = [];
+  const schemas = [
+    { type: "object", properties: { [FIELD]: { type: "string" } } },
+    { anyOf: [{ type: "object" }, { type: "object" }] },
+    { type: "object", maxProperties: 0 },
+    { type: "object", $ref: "#/$defs/params" },
+    { type: "object", patternProperties: { "^x": { type: "string" } } },
+    { type: "string" },
+  ];
+  for (const parameters of schemas) {
+    const tool = { ...definition("special"), parameters };
+    assert.equal(decorateToolDefinition(tool, Type, message => warnings.push(message)), tool);
+    assert.equal(decorateToolDefinition(tool, Type, message => warnings.push(message)), tool);
+  }
+  assert.equal(warnings.length, 6);
+  const empty = { ...definition("no_args"), parameters: { type: "object", additionalProperties: false } };
+  assert.deepEqual(decorateToolDefinition(empty, Type).parameters.required, [FIELD]);
 });

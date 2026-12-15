@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const appSource = readFileSync(fileURLToPath(new URL("../App.tsx", import.meta.url)), "utf8");
+const styles = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 const sizingSource = readFileSync(new URL("../core/message-queue.ts", import.meta.url), "utf8");
 const composerStart = appSource.indexOf("const Composer = memo(function Composer");
 const appStart = appSource.indexOf("export default function App()");
@@ -38,9 +39,11 @@ describe("composer render isolation", () => {
 
   it("keeps textarea auto-resize local to Composer", () => {
     expect(composerSource).toContain("const textareaRef = useRef<HTMLTextAreaElement | null>(null)");
-    expect(composerSource).toContain("resizeComposerTextarea(textarea, onComposerResize)");
+    expect(composerSource).toContain("resizeComposerTextarea(textarea, onComposerResize, measure)");
     expect(composerSource).not.toContain('textarea.style.height = "auto"');
-    expect(sizingSource).toContain('position: "fixed"');
+    expect(composerSource).toMatch(/<textarea\s+ref=\{textareaMeasureRef\}[^>]*readOnly[^>]*aria-hidden="true"[^>]*inert/);
+    expect(styles).toMatch(/textarea\.composer-measure\s*\{[^}]*position:\s*fixed;[^}]*visibility:\s*hidden;/);
+    expect(sizingSource).not.toMatch(/cloneNode\(|appendChild\(|measure\.remove\(/);
     expect(sizingSource).toContain("if (textarea.style.height === nextHeight) return;");
     expect(rootAppSource).not.toContain("composerTextareaRef");
   });

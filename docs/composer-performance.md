@@ -53,3 +53,7 @@ Regression coverage must verify structurally that:
 - root `App` renders `<Composer>` but does not own draft setters.
 
 If a future feature needs draft information elsewhere, prefer a ref, submit-time callback, or narrowly scoped context. Do not lift the per-keystroke draft back into root state unless there is a measured reason and the transcript render isolation is preserved another way.
+
+## Caret stability during resizing
+
+The Composer owns one persistent, inert, hidden textarea for natural-height measurement. It shares the live editor's CSS context, rows and width, but is outside normal layout and never receives focus. Only the mirror's value and (when changed) width are updated while typing. Do not create or remove measurement nodes on every keystroke or refocus the live editor. Actual height changes still use the existing viewport-preserving callback.

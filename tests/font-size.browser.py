@@ -18,7 +18,7 @@ with sync_playwright() as p:
                 return page.evaluate('''() => {const get=id=>getComputedStyle(document.getElementById(id)); const root=getComputedStyle(document.documentElement); return {font:root.fontFamily,tracking:root.letterSpacing,chat:get('chat').fontSize,user:get('user').fontSize,composer:get('composer').fontSize,thinking:get('thinking').fontSize,line:get('chat').lineHeight,composerHeight:document.getElementById('composer').clientHeight}}''')
             m=metrics(); assert m['font'].startswith('"JetBrains Mono"') and m['chat']=='15px' and m['tracking']=='-0.5px', m
             compact=m['thinking']
-            for font,size,spacing in [('sans',16,'0px'),('mono',15,'-0.5px'),('miracode',16,'0px')]:
+            for font,size,spacing in [('sans',16,'0px'),('mono',15,'-0.5px'),('miracode',16,'0px'),('system',16,'0px')]:
                 page.evaluate('(font)=>document.documentElement.dataset.appFont=font',font)
                 m=metrics(); assert all(m[k]==f'{size}px' for k in ['chat','user','composer']), m
                 assert (m['tracking']==spacing or (spacing=='0px' and m['tracking']=='normal')) and m['thinking']==compact, m

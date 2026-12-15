@@ -167,7 +167,7 @@ describe("chat scroll integration contracts", () => {
     expect(appSource).toContain("targetAfterComposerResize(geometry, resize)");
     expect(appSource).toContain("markProgrammaticScroll(80)");
     expect(appSource).toContain("lastTranscriptScrollTopRef.current = transcript.scrollTop");
-    expect(appSource).toContain("resizeComposerTextarea(textarea, onComposerResize)");
+    expect(appSource).toContain("resizeComposerTextarea(textarea, onComposerResize, measure)");
   });
 
   it("mirrors the rendered transcript geometry into composer-adjacent surfaces", () => {

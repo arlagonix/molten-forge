@@ -40,6 +40,30 @@ test("module disabled by default, valid URL/model/voice required for API, no cre
   assert.equal(speechBaseUrl("http://localhost:8880/v1/"), "http://localhost:8880/v1");
   for (const url of ["file:///test", "https://user:secret@host/v1", "https://host/v1?key=x", "https://host/v1#x", "invalid"]) assert.equal(speechBaseUrl(url), null);
 });
+test("speech module is opt-in even with configured voice and saved automatic chats", () => {
+  const storePath = join(dir, "store.js");
+  const persisted = new Map([["mf.tts.auto.v1", JSON.stringify(["saved-chat"])]]);
+  globalThis.window = { localStorage: { getItem: k => persisted.get(k) ?? null, setItem: (k, v) => persisted.set(k, v) } };
+  const reload = () => { delete require.cache[require.resolve(storePath)]; return require(storePath).speechModule; };
+  try {
+    assert.equal(DEFAULT_SPEECH_SETTINGS.enabled, false);
+    assert.equal(reload().getSettings().enabled, false);
+    persisted.set("mf.tts.settings.v1", JSON.stringify({ engine: "system", systemVoice: "voice" }));
+    const disabled = reload();
+    assert.equal(disabled.getSettings().enabled, false);
+    assert.equal(disabled.autoEnabled("saved-chat"), true);
+    assert.equal(speechConfigured(disabled.getSettings()), false);
+    disabled.play(candidate("manual"));
+    disabled.autoPlay(candidate("auto"), "saved-chat");
+    disabled.update({ enabled: true });
+    const enabled = reload();
+    assert.equal(enabled.getSettings().enabled, true);
+    assert.equal(speechConfigured(enabled.getSettings()), true);
+    enabled.update({ enabled: false });
+    assert.equal(reload().getSettings().enabled, false);
+    assert.equal(normalizeSpeechSettings({ enabled: "true" }).enabled, false);
+  } finally { delete require.cache[require.resolve(storePath)]; delete globalThis.window; }
+});
 test("model and voice catalogs accept standard data and common optional voice formats", () => {
   assert.deepEqual(parseSpeechCatalog({ data: [{ id: "tts", name: "Speech" }, { id: "tts" }] }, "models"), [{ id: "tts", label: "Speech" }]);
   assert.deepEqual(parseSpeechCatalog({ voices: ["af_heart", { id: "ru", name: "Russian" }, { voice_id: "en" }] }, "voices"), [{ id: "af_heart", label: "af_heart" }, { id: "ru", label: "Russian" }, { id: "en", label: "en" }]);

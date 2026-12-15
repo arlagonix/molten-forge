@@ -33,20 +33,36 @@ import { SettingsInlineSelect } from "./settings-inline-select";
 type BackgroundView = { name: string; url: string };
 type BackgroundViews = Partial<Record<BackgroundTheme, BackgroundView>>;
 
-export type SettingsSection = "general" | "skills" | "tools" | "extensions" | "system-prompt" | "models" | "tts";
+export type SettingsSection = "general" | "skills" | "tools" | "extensions" | "system-prompt" | "models" | "tool-descriptions" | "tts";
 
-export const SETTINGS_SECTIONS: ReadonlyArray<{
-  id: SettingsSection;
-  label: string;
-}> = [
-  { id: "general", label: "General" },
-  { id: "skills", label: "Skills" },
-  { id: "tools", label: "Tools" },
-  { id: "extensions", label: "Extensions" },
-  { id: "system-prompt", label: "System prompt" },
-  { id: "models", label: "Models & providers" },
-  { id: "tts", label: "Text to speech" },
+type SettingsEntry = { id: SettingsSection; label: string };
+
+export const SETTINGS_GROUPS: ReadonlyArray<{ label: string; sections: readonly SettingsEntry[] }> = [
+  { label: "Settings", sections: [
+    { id: "general", label: "General" },
+    { id: "skills", label: "Skills" },
+    { id: "tools", label: "Tools" },
+    { id: "extensions", label: "Extensions" },
+    { id: "system-prompt", label: "System prompt" },
+    { id: "models", label: "Models & providers" },
+  ] },
+  { label: "Modules", sections: [
+    { id: "tool-descriptions", label: "Tool descriptions" },
+    { id: "tts", label: "Text to speech" },
+  ] },
 ];
+
+const SETTINGS_SECTIONS = SETTINGS_GROUPS.flatMap(group => group.sections);
+const SETTINGS_ICONS = {
+  general: Settings2,
+  skills: BookOpen,
+  tools: Wrench,
+  extensions: Puzzle,
+  "system-prompt": FileText,
+  models: Layers,
+  "tool-descriptions": ListTree,
+  tts: Volume2,
+};
 
 type SettingsViewProps = {
   activeSection: SettingsSection;
@@ -137,6 +153,33 @@ function GeneralSettingsHeading() {
   </>;
 }
 
+function ToolDescriptionsSettings({
+  preferToolDescriptions,
+  toolDescriptionsReloadDisabled,
+  onPreferToolDescriptionsChange,
+}: Pick<SettingsViewProps, "preferToolDescriptions" | "toolDescriptionsReloadDisabled" | "onPreferToolDescriptionsChange">) {
+  return (
+    <div className="settings-page-scroll">
+      <div className="settings-page-content">
+        <section className="settings-section">
+          <h2>Tool descriptions</h2>
+          <div className="settings-panel">
+            <label className="settings-switch-row">
+              <span className="settings-row-icon"><ListTree size={16} /></span>
+              <span className="settings-row-copy">
+                <strong>Human-readable tool descriptions</strong>
+                <small>Optional module, off by default. Require descriptions for native coding tools and compatible extension tools. Prefer available descriptions over raw arguments. Changing this setting reloads Pi automatically when idle.</small>
+              </span>
+              <input type="checkbox" checked={preferToolDescriptions} disabled={toolDescriptionsReloadDisabled} onChange={(event) => onPreferToolDescriptionsChange(event.target.checked)} />
+              <span className="settings-switch" aria-hidden="true" />
+            </label>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
+
 function GeneralSettings({
   resolvedTheme,
   themePreference,
@@ -153,9 +196,6 @@ function GeneralSettings({
   sessionView = "threaded",
   onSessionViewChange,
   autoExpandTools,
-  preferToolDescriptions,
-  toolDescriptionsReloadDisabled,
-  onPreferToolDescriptionsChange,
   notifyWhenBackground,
   soundWhenBackground,
   notificationError,
@@ -193,7 +233,7 @@ function GeneralSettings({
   onClearBackgroundImage,
 }: Omit<
   SettingsViewProps,
-  "runtimeKey" | "loadSystemPrompt" | "loadModels" | "promptUnavailable" | "modelsUnavailable" | "currentModel" | "activeSection" | "cwd" | "commands" | "transcriptItems" | "onReloadSkills" | "reloadDisabled" | "sidebarWidth" | "contentWidth" | "onSectionChange" | "onBackToChat"
+  "runtimeKey" | "loadSystemPrompt" | "loadModels" | "promptUnavailable" | "modelsUnavailable" | "currentModel" | "activeSection" | "cwd" | "commands" | "transcriptItems" | "onReloadSkills" | "reloadDisabled" | "sidebarWidth" | "contentWidth" | "onSectionChange" | "onBackToChat" | "preferToolDescriptions" | "toolDescriptionsReloadDisabled" | "onPreferToolDescriptionsChange"
 >) {
   return (
     <div className="settings-page-scroll">
@@ -209,16 +249,16 @@ function GeneralSettings({
                 <strong>Theme</strong>
                 <small>Choose the app appearance, or follow your system.</small>
               </span>
-              <SettingsInlineSelect label="Theme" value={themePreference} options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} onChange={(value) => onThemePreferenceChange(value as ThemePreference)} />
+              <SettingsInlineSelect label="Theme" value={themePreference} options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }, { value: "chatgpt", label: "ChatGPT Light" }, { value: "chatgpt-dark", label: "ChatGPT Dark" }]} onChange={(value) => onThemePreferenceChange(value as ThemePreference)} />
             </div>
 
             <div className="settings-control-row">
               <span className="settings-row-icon"><TypeIcon size={16} /></span>
               <span className="settings-row-copy">
                 <strong>Font</strong>
-                <small>Choose IBM Plex Sans, JetBrains Mono, or Miracode.</small>
+                <small>Choose IBM Plex Sans, JetBrains Mono, Miracode, or the native system font (ChatGPT-style).</small>
               </span>
-              <SettingsInlineSelect label="Font" value={appFontFamily} options={[{ value: "sans", label: "Sans" }, { value: "mono", label: "Mono" }, { value: "miracode", label: "Miracode" }]} onChange={(value) => onAppFontFamilyChange(value as AppFontFamily)} />
+              <SettingsInlineSelect label="Font" value={appFontFamily} options={[{ value: "sans", label: "Sans" }, { value: "mono", label: "Mono" }, { value: "miracode", label: "Miracode" }, { value: "system", label: "System" }]} onChange={(value) => onAppFontFamilyChange(value as AppFontFamily)} />
             </div>
 
             <div className="settings-control-row settings-wallpaper-overlay-row settings-letter-spacing-row">
@@ -301,16 +341,6 @@ function GeneralSettings({
                 checked={autoExpandTools}
                 onChange={(event) => onAutoExpandToolsChange(event.target.checked)}
               />
-              <span className="settings-switch" aria-hidden="true" />
-            </label>
-
-            <label className="settings-switch-row">
-              <span className="settings-row-icon"><Wrench size={16} /></span>
-              <span className="settings-row-copy">
-                <strong>Human-readable tool descriptions</strong>
-                <small>Require descriptions for native Read, Write, Bash and Edit tools. Prefer available descriptions over raw arguments. Changing this setting reloads Pi automatically when idle.</small>
-              </span>
-              <input type="checkbox" checked={preferToolDescriptions} disabled={toolDescriptionsReloadDisabled} onChange={(event) => onPreferToolDescriptionsChange(event.target.checked)} />
               <span className="settings-switch" aria-hidden="true" />
             </label>
 
@@ -520,17 +550,25 @@ export function SettingsView({
         </div>
 
         <nav className="settings-sidebar-nav" aria-label="Settings sections">
-          {SETTINGS_SECTIONS.map((section) => (
-            <button
-              key={section.id}
-              type="button"
-              className={`settings-sidebar-row ${activeSection === section.id ? "active" : ""}`}
-              onClick={() => onSectionChange(section.id)}
-              aria-current={activeSection === section.id ? "page" : undefined}
-            >
-              {section.id === "general" ? <Settings2 size={16} /> : section.id === "skills" ? <BookOpen size={16} /> : section.id === "tools" ? <Wrench size={16} /> : section.id === "system-prompt" ? <FileText size={16} /> : section.id === "models" ? <Layers size={16} /> : section.id === "tts" ? <Volume2 size={16} /> : <Puzzle size={16} />}
-              <span>{section.label}</span>
-            </button>
+          {SETTINGS_GROUPS.map(group => (
+            <div className="settings-sidebar-group" key={group.label} role="group" aria-label={group.label}>
+              <div className="settings-sidebar-group-label" aria-hidden="true">{group.label}</div>
+              {group.sections.map(section => {
+                const Icon = SETTINGS_ICONS[section.id];
+                return (
+                  <button
+                    key={section.id}
+                    type="button"
+                    className={`settings-sidebar-row ${activeSection === section.id ? "active" : ""}`}
+                    onClick={() => onSectionChange(section.id)}
+                    aria-current={activeSection === section.id ? "page" : undefined}
+                  >
+                    <Icon size={16} aria-hidden="true" />
+                    <span>{section.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           ))}
         </nav>
 
@@ -545,6 +583,11 @@ export function SettingsView({
           <strong>{SETTINGS_SECTIONS.find((section) => section.id === activeSection)?.label ?? "General"}</strong>
         </header>
         {activeSection === "general" ? <GeneralSettings {...generalProps} /> :
+          activeSection === "tool-descriptions" ? <ToolDescriptionsSettings
+            preferToolDescriptions={generalProps.preferToolDescriptions}
+            toolDescriptionsReloadDisabled={generalProps.toolDescriptionsReloadDisabled}
+            onPreferToolDescriptionsChange={generalProps.onPreferToolDescriptionsChange}
+          /> :
           activeSection === "tts" ? <SpeechSettingsPanel /> :
           activeSection === "system-prompt" ? <PiSystemPromptSettings key={runtimeKey} load={loadSystemPrompt} unavailable={promptUnavailable} cwd={cwd} /> :
           activeSection === "models" ? <PiModelsSettings key={runtimeKey} load={loadModels} unavailable={modelsUnavailable} currentModel={currentModel} /> :

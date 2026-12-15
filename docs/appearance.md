@@ -6,27 +6,32 @@ The visual reference is the old Electron Molten Forge implementation, specifical
 
 ## Theme
 
-The user can select one of three preferences:
+The user can select System or one of four explicit themes:
 
 - `System` — follow the operating-system color scheme and react to system changes while the app is open.
 - `Light` — always use the Molten Forge light palette.
 - `Dark` — always use the Molten Forge dark palette.
+- `ChatGPT Light` — a color palette inspired by the supplied December 2026 browser screenshot, with near-white surfaces, pale blue user messages and a blue send action. Uses the shared Light geometry and semantic/editor mode with a distinct root variant. Font, size, letter spacing, wallpaper (shared with Light), overlay and surface blur follow the ordinary independent preferences. Existing activity grouping, runtime and layout behavior are unchanged. The shared chat/Settings pane border remains visible under the lifted header.
 
-The selected preference is persisted in local storage. The resolved theme is applied to the root document and controls both semantic colors and the matching default/custom background.
+- `ChatGPT Dark` — a neutral dark color palette based on [OpenAI UI guidelines](https://developers.openai.com/plugins/concepts/ui-guidelines) and [published web palette references](https://getappdesign.md/designs/chatgpt): charcoal workspace (`#212121`), dark sidebar (`#181818`), raised surfaces (`#303030`), neutral borders/selection (`#414141`) and inverted white primary action. Uses the existing Dark geometry, semantic/editor mode and dark wallpaper selection. Like ChatGPT Light, the palette never overrides font, sizing, spacing, overlay, blur or geometry.
+
+The selected preference is persisted in local storage. The previous `chatgpt` preference remains the stored value for ChatGPT Light; `chatgpt-dark` selects ChatGPT Dark. The resolved theme is applied to the root document and controls both semantic colors and the matching default/custom background.
 
 Dark-theme styling should remain visually compatible with the existing Pi wrapper unless a change is explicitly requested. Light-theme colors should follow the old Molten Forge semantic palette instead of using a generic white theme.
 
 ## Application font
 
-General settings expose three application-font choices:
+General settings expose four application-font choices:
 
 - `Sans` — bundled IBM Plex Sans (via `@fontsource/ibm-plex-sans`), followed by the previous Segoe UI stack.
 - `Mono` — bundled `JetBrains Mono` (via `@fontsource/jetbrains-mono`) first, then `Cascadia Code`, `SFMono-Regular`, `Consolas`, and the platform monospace fallback.
 - `Miracode` — vectorized Minecraft-inspired mono face (IdreesInc/Miracode v1.0), with a JetBrains Mono fallback. The previous `monocraft` and `computer-modern` choices migrate automatically to Miracode. `scripts/prepare-miracode.mjs` attempts to fetch the pinned official release, verifies its SHA-256, and never blocks compilation when the asset cannot be downloaded. To activate it offline, copy the official `Miracode.ttf` into `public/fonts/`.
 
-Mono is the default for new installations or absent/invalid preferences; existing explicit selections are retained. The choice is persisted in local storage and applied to the root so chat text, settings, controls, and code surfaces switch together. JetBrains Mono remains the default code face for Sans and Mono. Miracode applies to both normal UI and code when selected. The compiled app can use a locally cached Miracode font without runtime network access.
+- `System` — native system sans-serif stack, matching the general typography of the ChatGPT web app; typically Segoe UI on Windows. No bundled font or network request.
 
-General settings also provide `Letter spacing`, a live slider from −1 to +1 px in 0.1 px increments. The selected font mode has its own persisted value (Sans 0 px, Mono −0.5 px, Miracode 0 px by default), shared across themes. Normal UI and transcript text inherit the root spacing; explicit decorative label tracking, CodeMirror and KaTeX retain their own spacing. The `Font size` slider adjusts normal chat text and the composer from 12 to 20 px in 1 px increments, independently per font. Defaults are Sans 16 px, Mono 15 px, Miracode 16 px. Compact activity and code editor sizes remain separate. Line height remains 160%.
+Mono is the default for new installations or absent/invalid preferences; existing explicit selections are retained. The choice is persisted in local storage and applied to the root so chat text, settings, controls, and code surfaces switch together. JetBrains Mono remains the default code face for Sans, Mono and System. Miracode applies to both normal UI and code when selected. The compiled app can use a locally cached Miracode font without runtime network access.
+
+General settings also provide `Letter spacing`, a live slider from −1 to +1 px in 0.1 px increments. The selected font mode has its own persisted value (Sans 0 px, Mono −0.5 px, Miracode and System 0 px by default), shared across themes. Normal UI and transcript text inherit the root spacing; explicit decorative label tracking, CodeMirror and KaTeX retain their own spacing. The `Font size` slider adjusts normal chat text and the composer from 12 to 20 px in 1 px increments, independently per font. Defaults are Sans 16 px, Mono 15 px, Miracode and System 16 px. Compact activity and code editor sizes remain separate. Line height remains 160%.
 
 The `UI size` slider controls native Tauri WebView zoom from 80 to 120% in 5% increments (default 100%), independently of the selected font. It scales the entire rendered interface, including chat, icons and spacing, without changing CSS-pixel geometry or Pi settings. The main webview has only the additional `core:webview:allow-set-webview-zoom` permission. Both settings persist locally and apply without restarting; zoom updates are briefly debounced during slider movement.
 
@@ -34,7 +39,7 @@ The `UI size` slider controls native Tauri WebView zoom from 80 to 120% in 5% in
 
 Settings use the old Electron Molten Forge split workspace instead of a modal over chat. Opening Settings replaces the normal session sidebar with a settings-section sidebar and uses the rest of the window for the selected settings page. `Back to chat` is fixed at the bottom of that sidebar.
 
-The section list is data-driven. v0.36.16 intentionally exposes only `General`; future Extensions, Skills, and other settings pages should be added as new sections without creating a new settings shell. The settings sidebar reuses the persisted normal sidebar width, and the General content column follows the persisted chat width.
+The section list is data-driven and grouped into Settings (General, Skills, Tools, Extensions, System prompt, Models & providers) and Modules (Tool descriptions, Text to speech). Optional modules have their own pages, without creating a new settings shell. The settings sidebar reuses the persisted normal sidebar width, and the General content column follows the persisted chat width.
 
 ## Backgrounds
 

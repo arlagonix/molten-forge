@@ -1,11 +1,11 @@
-export type AppFontFamily = "sans" | "mono" | "miracode";
+export type AppFontFamily = "sans" | "mono" | "miracode" | "system";
 
 export const APP_FONT_FAMILY_STORAGE_KEY = "molten-forge-pi-font-family";
 
 export function normalizeAppFontFamily(value: unknown): AppFontFamily {
   // Upgrade both retired choices to Miracode without resetting user preferences.
   if (value === "computer-modern" || value === "monocraft") return "miracode";
-  return value === "sans" || value === "miracode" ? value : "mono";
+  return value === "sans" || value === "miracode" || value === "system" ? value : "mono";
 }
 
 export function readAppFontFamily(storage: Pick<Storage, "getItem">): AppFontFamily {
@@ -33,7 +33,7 @@ export const APP_LETTER_SPACING_STORAGE_KEY = "molten-forge-pi-letter-spacing";
 export const MIN_LETTER_SPACING = -1;
 export const MAX_LETTER_SPACING = 1;
 export const LETTER_SPACING_STEP = 0.1;
-export const DEFAULT_APP_LETTER_SPACING: Readonly<AppLetterSpacing> = { sans: 0, mono: -0.5, miracode: 0 };
+export const DEFAULT_APP_LETTER_SPACING: Readonly<AppLetterSpacing> = { sans: 0, mono: -0.5, miracode: 0, system: 0 };
 
 export function normalizeLetterSpacing(value: unknown, fallback = 0): number {
   if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return fallback;
@@ -48,6 +48,7 @@ function normalizeAppLetterSpacing(value: unknown): AppLetterSpacing {
     sans: normalizeLetterSpacing(record.sans, DEFAULT_APP_LETTER_SPACING.sans),
     mono: normalizeLetterSpacing(record.mono, DEFAULT_APP_LETTER_SPACING.mono),
     miracode: normalizeLetterSpacing(record.miracode, DEFAULT_APP_LETTER_SPACING.miracode),
+    system: normalizeLetterSpacing(record.system, DEFAULT_APP_LETTER_SPACING.system),
   };
 }
 
@@ -77,7 +78,7 @@ export const MIN_UI_SCALE = 80;
 export const MAX_UI_SCALE = 120;
 export const UI_SCALE_STEP = 5;
 export const DEFAULT_UI_SCALE = 100;
-export const DEFAULT_APP_FONT_SIZES: Readonly<AppFontSizes> = { sans: 16, mono: 15, miracode: 16 };
+export const DEFAULT_APP_FONT_SIZES: Readonly<AppFontSizes> = { sans: 16, mono: 15, miracode: 16, system: 16 };
 
 function normalizeBoundedNumber(value: unknown, fallback: number, min: number, max: number, step: number): number {
   if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return fallback;
@@ -96,6 +97,7 @@ function normalizeAppFontSizes(value: unknown): AppFontSizes {
     sans: normalizeFontSize(record.sans, DEFAULT_APP_FONT_SIZES.sans),
     mono: normalizeFontSize(record.mono, DEFAULT_APP_FONT_SIZES.mono),
     miracode: normalizeFontSize(record.miracode, DEFAULT_APP_FONT_SIZES.miracode),
+    system: normalizeFontSize(record.system, DEFAULT_APP_FONT_SIZES.system),
   };
 }
 

@@ -907,6 +907,7 @@ const Composer = memo(function Composer({
   const attachmentMenuRef = useRef<HTMLDivElement | null>(null);
   const [suggestionIndex, setSuggestionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const textareaMeasureRef = useRef<HTMLTextAreaElement | null>(null);
   const commandMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -954,7 +955,8 @@ const Composer = memo(function Composer({
 
   const syncTextareaHeight = useCallback(() => {
     const textarea = textareaRef.current;
-    if (textarea && !waitingForExtensionInput) resizeComposerTextarea(textarea, onComposerResize);
+    const measure = textareaMeasureRef.current;
+    if (textarea && measure && !waitingForExtensionInput) resizeComposerTextarea(textarea, onComposerResize, measure);
   }, [onComposerResize, waitingForExtensionInput]);
 
   useLayoutEffect(() => {
@@ -1225,6 +1227,7 @@ const Composer = memo(function Composer({
           rows={1}
           autoFocus
         />
+        <textarea ref={textareaMeasureRef} className="composer-measure" rows={1} readOnly tabIndex={-1} aria-hidden="true" inert />
         <div className="composer-actions">
           <div className="composer-left-actions">
             <div className="attachment-menu-root" ref={attachmentMenuRef}>
@@ -1656,6 +1659,7 @@ export default function App() {
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
+    document.documentElement.dataset.themeVariant = themePreference === "chatgpt" || themePreference === "chatgpt-dark" ? "chatgpt" : "default";
     document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
     document.documentElement.style.colorScheme = resolvedTheme;
     try { writeThemePreference(window.localStorage, themePreference); } catch {}

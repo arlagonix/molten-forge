@@ -16,6 +16,22 @@ function visit(node) {
 visit(source);
 assert.equal(handlers.length, names.size);
 const compiled = ts.transpileModule(handlers.join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+test('tool-description module is opt-in and restores explicit saved choices', () => {
+  let reader, storageKey, initializer;
+  function find(node) {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'getStoredBoolean') reader = node.getText(source);
+    if (ts.isVariableDeclaration(node) && node.name.getText(source) === 'TOOL_DESCRIPTIONS_STORAGE_KEY') storageKey = node.getText(source);
+    if (ts.isVariableDeclaration(node) && node.name.getText(source) === '[preferToolDescriptions, setPreferToolDescriptions]') initializer = node.initializer.getText(source);
+    ts.forEachChild(node, find);
+  }
+  find(source);
+  assert.ok(reader && storageKey && initializer);
+  const evaluate = new Function('window', 'useState', ts.transpileModule(`${reader}\nconst ${storageKey};\nreturn ${initializer};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText);
+  const init = value => evaluate({ localStorage: { getItem: () => value } }, fn => fn());
+  for (const value of [null, 'false', 'invalid', 'TRUE']) assert.equal(init(value), false);
+  assert.equal(init('true'), true);
+  assert.equal(evaluate({ localStorage: { getItem: () => { throw new Error('unavailable'); } } }, fn => fn()), false);
+});
 function setup({ value = true, connected = true, busy = false, incognito = false, confirmed = true } = {}) {
   const calls = [];
   const noop = () => {};

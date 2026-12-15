@@ -2129,7 +2129,7 @@ dependencies = [
 
 [[package]]
 name = "molten-forge-pi"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "reqwest",
  "rfd",
